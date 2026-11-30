@@ -431,6 +431,7 @@
     <ClInclude Include="..\..\..\ref\ref_policy_simple.h">
       <Filter>ref</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\..\atomic\queue_base.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\..\..\crypt\sha1.cpp">

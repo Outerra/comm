@@ -283,6 +283,39 @@ using coid::ushort;
 
 COID_NAMESPACE_BEGIN
 
+
+/// @brief Helper struct for testable enum flags
+/// @tparam E enum class with flags
+template <class E>
+struct testable_enumflags
+{
+    E value;
+
+    constexpr operator E() const { return value; }                      // masking
+    constexpr explicit operator bool() const { return value != E{}; }   // testing
+
+    constexpr bool operator ! () const { return !bool(*this); }
+
+    /// @return true if any flag is set
+    constexpr bool any() const { return value != E{}; }
+};
+
+/* // in the snippet:
+enum class $name$ : $type$
+{
+};
+
+constexpr testable_enumflags<$name$> operator & (const $name$& lhs, const $name$& rhs) { return {$name$($type$(lhs) & $type$(rhs))}; }
+constexpr $name$ operator | (const $name$& lhs, const $name$& rhs) { return $name$($type$(lhs) | $type$(rhs)); }
+constexpr $name$ operator ^ (const $name$& lhs, const $name$& rhs) { return $name$($type$(lhs) ^ $type$(rhs)); }
+constexpr $name$ operator ~ (const $name$& value) { return $name$(~$type$(value)); }
+constexpr $name$& operator &= ($name$& lhs, const $name$& rhs) { lhs = $name$($type$(lhs) & $type$(rhs)); return lhs; }
+constexpr $name$& operator |= ($name$& lhs, const $name$& rhs) { lhs = $name$($type$(lhs) | $type$(rhs)); return lhs; }
+constexpr $name$& operator ^= ($name$& lhs, const $name$& rhs) { lhs = $name$($type$(lhs) ^ $type$(rhs)); return lhs; }
+*/
+
+
+
 ///Versioned item id for slot allocators
 /// @note static cast to uint64 is safe, but must be called explicitly
 struct versionid
