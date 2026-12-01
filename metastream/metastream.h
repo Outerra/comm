@@ -482,15 +482,15 @@ public:
     ///Define a member variable with explicit write control
     /// @param name variable name, used as a key in output formats
     /// @param v variable to read/write to
-    /// @param write tells if variable should be written to the output in stream_writing mode
+    /// @param nowrite disables writing the variable
     /// @return true if value was read or written and no default was used, false in meta phase
     template<typename T>
-    bool member_writecontrol(const token& name, T& v, bool write)
+    bool member_writecontrol(const token& name, T& v, bool nowrite)
     {
         bool used = false;
 
         if (_binw) {
-            used = write_optional(write ? (typename resolve_stream_enum<T>::type*)&v : nullptr);
+            used = write_optional(nowrite ? nullptr : (typename resolve_stream_enum<T>::type*)&v);
         }
         else if (_binr) {
             *this || *(typename resolve_stream_enum<T>::type*)&v;
@@ -498,6 +498,33 @@ public:
         }
         else
             meta_variable<T>(name, &v);
+
+        return used;
+    }
+
+    ///Define a member variable with explicit write control
+    /// @param name variable name, used as a key in output formats
+    /// @param v variable to read/write to
+    /// @param defval value to use if the variable is missing from the stream, convertible to T
+    /// @param nowrite disables writing the variable
+    /// @param nowrite_default don't write if value equals default
+    /// @return true if value was read or written and no default was used, false in meta phase
+    template<typename T, typename D>
+    bool member_writecontrol(const token& name, T& v, const D& defval, bool nowrite, bool nowrite_default)
+    {
+        bool used = false;
+
+        if (_binw) {
+            bool disable_write = nowrite || (nowrite_default && v == static_cast<const T&>(defval));
+            used = write_optional(disable_write ? nullptr : (typename resolve_stream_enum<T>::type*)&v);
+        }
+        else if (_binr) {
+            used = read_optional(v);
+            if (!used)
+                v = static_cast<const T&>(defval);
+        }
+        else
+            meta_variable_optional<T>(name, &v);
 
         return used;
     }
@@ -891,15 +918,35 @@ public:
 
     ///Define an optional variable. On read, value doesn't get overwritten if it wasn't present in the input stream
     /// @param name variable name, used as a key in output formats
-    /// @param write false if value should not be written
     /// @return true if value was read or written, always false in meta phase
     template<typename T>
-    bool member_optional(const token& name, T& v, bool write = true)
+    bool member_optional(const token& name, T& v)
     {
         bool used = false;
 
         if (_binw) {
-            used = write_optional(write ? (typename resolve_stream_enum<T>::type*)&v : nullptr);
+            used = write_optional((typename resolve_stream_enum<T>::type*)&v);
+        }
+        else if (_binr) {
+            used = read_optional(v);
+        }
+        else
+            meta_variable_optional<T>(name, &v);
+
+        return used;
+    }
+
+    ///Define an optional variable. On read, value doesn't get overwritten if it wasn't present in the input stream
+    /// @param name variable name, used as a key in output formats
+    /// @param nowrite disables writing the variable
+    /// @return true if value was read or written, always false in meta phase
+    template<typename T>
+    bool member_optional(const token& name, T& v, bool nowrite)
+    {
+        bool used = false;
+
+        if (_binw) {
+            used = write_optional(nowrite ? nullptr : (typename resolve_stream_enum<T>::type*)&v);
         }
         else if (_binr) {
             used = read_optional(v);
