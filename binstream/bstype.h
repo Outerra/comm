@@ -77,7 +77,7 @@ struct pointer
 
     pointer(const Tnc* const* t)
         : ptr_const(const_cast<const Tnc**>(t)) {}
-    
+
     pointer(Tnc* const* t)
         : ptr(const_cast<Tnc**>(t)) {}
 
@@ -127,10 +127,10 @@ struct kind
         T_ERRCODE,                      //< error codes
         T_TIME,                         //< time values
         T_ANGLE,                        //< angles (lat/long etc)
-        T_VERSIONID,                    //< version id or typed version id 
+        T_VERSIONID,                    //< version id or typed version id
         T_OPTIONAL,                     //< marking of optional data (streaming pointer members that can be null)
 
-        T_KEY = 0x80,                          //< unformatted characters (used in formatting streams)
+        T_KEY = 0x80,                   //< unformatted characters (used in formatting streams)
         T_STRUCTBGN,                    //< opening struct tag (used in formatting streams)
         T_STRUCTEND,                    //< closing struct tag (used in formatting streams)
         T_SEPARATOR,                    //< member separator (used in formatting streams)
@@ -184,9 +184,9 @@ struct kind
     /// @{ Create array control types from current type
     template<class COUNT>
     kind get_array_begin() const            { kind t=*this; t.ctrl=fARRAY_BEGIN; t.size=sizeof(COUNT); return t; }
-    
+
     kind get_array_end() const              { kind t=*this; t.ctrl=fARRAY_END; t.size=0; return t; }
-    
+
     kind get_array_element() const          { kind t=*this; t.ctrl=fARRAY_ELEMENT; t.size=size; return t; }
 
     static void mask_array_element_first_flag( kind& t )     { t.ctrl |= fARRAY_ELEMENT_NEXT; }
@@ -198,7 +198,7 @@ struct kind
     bool is_array_element() const           { return (ctrl & fARRAY_ELEMENT) != 0; }
     bool is_first_array_element() const     { return (ctrl & (fARRAY_ELEMENT|fARRAY_ELEMENT_NEXT)) == fARRAY_ELEMENT; }
     bool is_next_array_element() const      { return (ctrl & fARRAY_ELEMENT_NEXT) != 0; }
-    
+
     bool should_place_separator() const     { return !(ctrl & fARRAY_END)  &&  ((ctrl & fARRAY_ELEMENT_NEXT) || !(ctrl & fARRAY_ELEMENT)); }
 
 
@@ -253,7 +253,7 @@ struct kind
                     }
                 }
                 break;
-            
+
             case T_FLOAT: {
                     switch( get_size() ) {
                     case 4: val = (int64)*(float*)data;  break;

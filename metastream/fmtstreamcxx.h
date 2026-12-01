@@ -400,9 +400,7 @@ public:
                 if (tok == char('}') || _tokenizer.end())
                     e = ersNO_MORE;
                 else
-                    e = tk == lexid
-                    ? opcd(0)
-                    : ersSYNTAX_ERROR "expected identifier";
+                    e = tk == lexid ? opcd(0) : ersSYNTAX_ERROR "expected identifier";
                 if (e == NOERR)
                     t.set_count(tok.len(), p);
 
