@@ -44,7 +44,7 @@ public:
     bool _use_child_class = false;
     uint _num_outargs;
     bool _has_inarg = false;
-   
+
     union inout_type {
         bool _exception;
         bool _bool;
@@ -133,7 +133,7 @@ public:
     friend coid::metastream& operator||(coid::metastream& m, test_script& script)
     {
         return m.compound("test_script", [&]()
-        {            
+        {
             m.member_optional("call_event_with_default_body", script._call_event_with_default_body, true);
 
             m.member_optional("should_throw", script._should_throw, false);
@@ -148,22 +148,22 @@ public:
 
             m.member_optional("test_non_equal", script._test_non_equal);
 
-            m.member_as_type<coid::charstr>("script_path", 
-                script, 
+            m.member_as_type<coid::charstr>("script_path",
+                script,
                 &set_script_path,
                 &get_script_path);
 
-            m.member_optional("script_class_name", script._script_class_name, "");
+            m.member_optional_nowritedef("script_class_name", script._script_class_name, coid::charstr());
 
-            m.member_optional("script_binding_variable_name", script._script_binding_variable_name, "");
+            m.member_optional_nowritedef("script_binding_variable_name", script._script_binding_variable_name, coid::charstr());
 
             m.member_optional_as_type<bool>("bool_result",
                 script,
                 &bool_setter,
                 &bool_getter);
 
-            m.member_optional_as_type<int>("int_result", 
-                script, 
+            m.member_optional_as_type<int>("int_result",
+                script,
                 &int_setter,
                 &int_getter);
 
@@ -355,7 +355,7 @@ void test_template(lua_State* L, coid::token test_path, const test_script& test,
             class_instance_client =
                 a::b::c::lua::child_class_ifc::_get(L, sh, class_instance.get(), test._script_binding_variable_name, test._script_class_name, &context);
         }
-        else 
+        else
         {
             class_instance = factory_instance.create_parent_item(35, 7, 11);
             class_instance_client =
@@ -395,7 +395,7 @@ void test_template(lua_State* L, coid::token test_path, const test_script& test,
                 {
                     res = static_cast<a::b::c::child_class*>(factory_instance.get_last_item().get())->some_event_int_default();
                 }
-                else 
+                else
                 {
                     res = factory_instance.get_last_item()->some_event_int_default();
                 }
@@ -455,13 +455,13 @@ void test_template(lua_State* L, coid::token test_path, const test_script& test,
                     res = factory_instance.get_last_item()->some_event_compound_default();
                 }
             }
-            else 
+            else
             {
                 RASSERT(0 && "not implemented");
             }
-            
+
             result._passed &= (res == test._expected_value.get_value<T>()) != test._test_non_equal;
-            
+
         }
         else
         {
@@ -470,7 +470,7 @@ void test_template(lua_State* L, coid::token test_path, const test_script& test,
                 double one_d = 1.0;
                 uint64 one_d_i = *reinterpret_cast<uint64*>(&one_d);
 
-                
+
                 uint64 denorm = 0x0008000000000000;
                 double denorm_d = *reinterpret_cast<double*>(&denorm);
 
@@ -639,7 +639,7 @@ void test_template(lua_State* L, coid::token test_path, const test_script& test,
                     {
                         RASSERT(0 && "not implemented");
                     }
-                    
+
                     result._passed &= (out_param0 == test._expected_value.get_value<T>()) != test._test_non_equal;
                     result._passed &= (out_param1 == test._expected_value.get_value<T>()) != test._test_non_equal;
                 }
@@ -731,7 +731,7 @@ void test_template(lua_State* L, coid::token test_path, const test_script& test,
                     }
 
                     result._passed &= (res == test._expected_value.get_value<T>()) != test._test_non_equal;
-                    
+
                 }
                 else if (test._num_outargs == 1)
                 {
@@ -887,7 +887,7 @@ void test_template(lua_State* L, coid::token test_path, const test_script& test,
 
                     result._passed &= (res == test._expected_value.get_value<T>()) != test._test_non_equal;
                     result._passed &= (out_param0 == test._expected_value.get_value<T>()) != test._test_non_equal;
-                    result._passed &= (out_param1 == test._expected_value.get_value<T>()) != test._test_non_equal;                    
+                    result._passed &= (out_param1 == test._expected_value.get_value<T>()) != test._test_non_equal;
                 }
                 else
                 {
@@ -904,9 +904,9 @@ void test_template(lua_State* L, coid::token test_path, const test_script& test,
         {
             result._passed &= false;
         }
-        
+
             const int stack_top_end = lua_gettop(L);
-        
+
             DASSERT(stack_top_begin == stack_top_end);
     }
     catch (const coid::exception& e)
@@ -928,7 +928,7 @@ void test_template(lua_State* L, coid::token test_path, const test_script& test,
     factory_instance.reset();
 }
 
-int main() 
+int main()
 {
     logger.create(new coid::stdoutlogger);
     coid::interface_register::setup(coid::directory::get_cwd(), &canlog, 0, &getlog);
@@ -956,7 +956,7 @@ int main()
 
     json_fmt.bind(file_stream);
     coid::metastream meta(json_fmt);
-    
+
     try {
         meta.xstream_in(tests);
     }
@@ -985,9 +985,9 @@ int main()
 
         lua_State* L = lua_state->get_raw_state();
         const int stack_top_begin = lua_gettop(L);
-     
+
         //BREAK_ON_TEST(test, "rebind_0");
-        
+
         if (test._use_child_class)
         {
             if (test._type == test_script::result_type::void_type)
@@ -1021,7 +1021,7 @@ int main()
                 test_template<c::d::compound, true>(L, test_path, test, *result);
             }
         }
-        else 
+        else
         {
             if (test._type == test_script::result_type::void_type)
             {
@@ -1059,7 +1059,7 @@ int main()
             }
         }
     }
-    
+
     uint passed_count = 0;
     bool all_passed = true;
 
@@ -1073,11 +1073,11 @@ int main()
         {
             coidlog_none("Result: SUCCEEDED");
         }
-        else 
+        else
         {
             coidlog_error("Result: FAILED");
         }
-        
+
         if (!results[i]._error_message.is_empty())
         {
             coidlog_warning("Warning:Error message:" << results[i]._error_message);
@@ -1090,7 +1090,7 @@ int main()
     {
         coidlog_none("Info:TESTS SUCCEEDED!");
     }
-    else 
+    else
     {
         coidlog_error("TESTS FAILED!");
     }
@@ -1098,7 +1098,7 @@ int main()
     a::factory::shutdown();
 
     lua_state->close_lua();
-    
+
     logger->terminate();
     logger.release();
 
