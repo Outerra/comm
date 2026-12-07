@@ -1108,6 +1108,8 @@ $-(if ?event)$
     lua_setfield(L, -2, ::lua::_lua_rebind_events_key);
 
 $-(/if)$
+    ::lua::push_readonly_proxy(L); // scripts can't modify method tables shared by all contexts
+
     if (push)
     {
         lua_pushvalue(L, -1);
@@ -1800,6 +1802,8 @@ $-(if ?event)$
     lua_setfield(L, -2, ::lua::_lua_rebind_events_key);
 
 $-(/if)$
+    ::lua::push_readonly_proxy(L); // scripts can't modify method tables shared by all contexts
+
     if (push)
     {
         lua_pushvalue(L, -1);

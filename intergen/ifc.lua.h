@@ -83,6 +83,8 @@ const uint32 LUA_WEAK_REGISTRY_INDEX = 1;
 const uint32 LUA_CPTR_HOLDER_METATABLE_INDEX = 2;
 const uint32 LUA_CONTEXT_MATETABLE_INDEX = 3;
 const uint32 LUA_INTERFACE_METATABLE_REGISTER_INDEX = 4;
+const uint32 LUA_SANDBOX_BASE_INDEX = 5;                //< shared read-only base functions, __index of contexts
+const uint32 LUA_SANDBOX_LIBS_INDEX = 6;                //< library templates copied into each context
 
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 
@@ -526,6 +528,12 @@ inline int ctx_log(lua_State* L) {
 
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 
+///__tostring of pointer holders, doesn't reveal the address
+inline int lua_cptr_holder_tostring(lua_State* L) {
+    lua_pushliteral(L, "cptr_holder");
+    return 1;
+}
+
 ///__gc of pointer holders, releases the strong ref held by weak script objects
 inline int lua_iref_release_callback(lua_State* L) {
     //only called for userdata with the private holder metatable
@@ -809,6 +817,156 @@ inline bool is_context_table(lua_State* L, int index)
 
 
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+// Sandbox
+//
+// Scripts run with a context table as their environment. Contexts don't see the
+// real globals: unresolved names go to a shared base table holding only safe
+// functions, and each context gets its own copies of the library tables, so a
+// script can't change what another script sees. Libraries giving access to the
+// host (io, os, package, debug, ffi, jit) and code loading functions aren't
+// reachable from scripts, and only source code is accepted when loading.
+//
+// Shared tables a script can reach (interface method tables, metatables of
+// contexts and strings) are hidden behind __metatable and read-only proxies,
+// and rawset refuses tables with a protected metatable.
+
+///Base functions visible to scripts
+static const char* const _lua_sandbox_base_functions[] = {
+    "assert", "error", "ipairs", "next", "pairs", "pcall", "xpcall", "print",
+    "select", "tonumber", "tostring", "type", "unpack", "rawequal", "rawget",
+    "getmetatable", "setmetatable", "_VERSION",
+};
+
+///Libraries copied into each context, with the functions removed from them
+static const char* const _lua_sandbox_libs[] = {
+    LUA_STRLIBNAME, LUA_TABLIBNAME, LUA_MATHLIBNAME, LUA_BITLIBNAME, LUA_COLIBNAME,
+};
+static const char* const _lua_sandbox_removed_lib_functions[] = {
+    LUA_STRLIBNAME ".dump",
+};
+
+inline int sandbox_readonly_newindex(lua_State* L) {
+    return luaL_error(L, "attempt to modify a read-only table");
+}
+
+///rawset that refuses tables with a protected metatable (shared tables)
+inline int sandbox_rawset(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    luaL_checkany(L, 2);
+    luaL_checkany(L, 3);
+
+    if (lua_getmetatable(L, 1)) {
+        lua_pushliteral(L, "__metatable");
+        lua_rawget(L, -2);
+        const bool locked = !lua_isnil(L, -1);
+        lua_pop(L, 2);
+        if (locked)
+            return luaL_error(L, "rawset: table is protected");
+    }
+
+    lua_settop(L, 3);
+    lua_rawset(L, 1);
+    return 1;
+}
+
+///Replace the table on top of the stack with a read-only proxy of it
+inline void push_readonly_proxy(lua_State* L) {
+    lua_createtable(L, 0, 0);               // T, P
+    lua_createtable(L, 0, 3);               // T, P, mt
+    lua_pushvalue(L, -3);
+    lua_setfield(L, -2, _lua_parent_index_key);
+    lua_pushcfunction(L, &sandbox_readonly_newindex);
+    lua_setfield(L, -2, _lua_new_index_key);
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "__metatable");
+    lua_setmetatable(L, -2);                // T, P
+    lua_remove(L, -2);                      // P
+}
+
+///Open the libraries and build the sandbox tables, called once per state
+inline void sandbox_init_state(lua_State* L) {
+    static const luaL_Reg libs[] = {
+        { "", luaopen_base },               //also opens coroutine
+        { LUA_TABLIBNAME, luaopen_table },
+        { LUA_STRLIBNAME, luaopen_string },
+        { LUA_MATHLIBNAME, luaopen_math },
+        { LUA_BITLIBNAME, luaopen_bit },
+        { LUA_JITLIBNAME, luaopen_jit },    //enables the JIT compiler, not exposed to scripts
+    };
+    for (const luaL_Reg& lib : libs) {
+        lua_pushcfunction(L, lib.func);
+        lua_pushstring(L, lib.name);
+        lua_call(L, 1, 0);
+    }
+
+    //scripts can't reach the string metatable, its __index is the real string table
+    lua_pushliteral(L, "");
+    lua_getmetatable(L, -1);
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "__metatable");
+    lua_pop(L, 2);
+
+    //shared base
+    lua_createtable(L, 0, int(sizeof(_lua_sandbox_base_functions) / sizeof(*_lua_sandbox_base_functions)) + 1);
+    for (const char* name : _lua_sandbox_base_functions) {
+        lua_getfield(L, LUA_GLOBALSINDEX, name);
+        lua_setfield(L, -2, name);
+    }
+    lua_pushcfunction(L, &sandbox_rawset);
+    lua_setfield(L, -2, "rawset");
+    int base_idx = luaL_ref(L, LUA_REGISTRYINDEX);
+    DASSERT(base_idx == LUA_SANDBOX_BASE_INDEX);
+
+    //library templates
+    lua_createtable(L, 0, int(sizeof(_lua_sandbox_libs) / sizeof(*_lua_sandbox_libs)));
+    for (const char* name : _lua_sandbox_libs) {
+        lua_getfield(L, LUA_GLOBALSINDEX, name);
+        DASSERT(lua_istable(L, -1));
+        lua_createtable(L, 0, 0);
+        lua_pushnil(L);
+        while (lua_next(L, -3)) {
+            lua_pushvalue(L, -2);
+            lua_insert(L, -2);
+            lua_rawset(L, -4);
+        }
+        lua_remove(L, -2);
+        lua_setfield(L, -2, name);
+    }
+    for (coid::token path : _lua_sandbox_removed_lib_functions) {
+        coid::token lib = path.cut_left('.');
+        lua_getfield(L, -1, lib);
+        lua_pushnil(L);
+        lua_setfield(L, -2, path);
+        lua_pop(L, 1);
+    }
+    int libs_idx = luaL_ref(L, LUA_REGISTRYINDEX);
+    DASSERT(libs_idx == LUA_SANDBOX_LIBS_INDEX);
+}
+
+///Fill a new context table (at absolute index ctx) with its own library copies
+inline void sandbox_init_context(lua_State* L, int ctx) {
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_SANDBOX_LIBS_INDEX);
+    lua_pushnil(L);
+    while (lua_next(L, -2)) {               // libs, name, tmpl
+        lua_createtable(L, 0, 0);           // libs, name, tmpl, copy
+        lua_pushnil(L);
+        while (lua_next(L, -3)) {
+            lua_pushvalue(L, -2);
+            lua_insert(L, -2);
+            lua_rawset(L, -4);
+        }
+        lua_pushvalue(L, -3);
+        lua_insert(L, -2);
+        lua_rawset(L, ctx);                 // libs, name, tmpl
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+
+    lua_pushvalue(L, ctx);
+    lua_setfield(L, ctx, "_G");
+}
+
+//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 class lua_state_wrap {
 public:
     static lua_state_wrap* get_lua_state() {
@@ -839,8 +997,6 @@ private:
     lua_state_wrap() {
         _L = lua_open();
 
-        luaL_openlibs(_L);
-
         lua_createtable(_L, 0, 0);
         lua_createtable(_L, 0, 1);
         lua_pushtoken(_L, "v");
@@ -850,18 +1006,21 @@ private:
         DASSERT(weak_register_idx == LUA_WEAK_REGISTRY_INDEX);   //references to be at index 1 in LUA_REGISTRYINDEX table
 
         //private metatable identifying pointer holders, hidden from getmetatable()
-        lua_createtable(_L, 0, 2);
+        lua_createtable(_L, 0, 3);
         lua_pushcfunction(_L, &lua_iref_release_callback);
         lua_setfield(_L, -2, _lua_gc_key);
+        lua_pushcfunction(_L, &lua_cptr_holder_tostring);
+        lua_setfield(_L, -2, "__tostring");
         lua_pushboolean(_L, 0);
         lua_setfield(_L, -2, "__metatable");
         int holder_metatable_idx = luaL_ref(_L, LUA_REGISTRYINDEX);
         DASSERT(holder_metatable_idx == LUA_CPTR_HOLDER_METATABLE_INDEX);
 
 
-        lua_createtable(_L, 0, 1);
-        lua_pushvalue(_L, LUA_GLOBALSINDEX);
-        lua_setfield(_L, -2, _lua_parent_index_key);
+        //context metatable, __index set to the sandbox base below
+        lua_createtable(_L, 0, 2);
+        lua_pushboolean(_L, 0);
+        lua_setfield(_L, -2, "__metatable");
         int context_metatable_idx = luaL_ref(_L, LUA_REGISTRYINDEX);
         DASSERT(context_metatable_idx == LUA_CONTEXT_MATETABLE_INDEX);
 
@@ -870,6 +1029,13 @@ private:
         lua_setfield(_L, -2, _lua_parent_index_key);
         const int interface_metatable_register_idx = luaL_ref(_L, LUA_REGISTRYINDEX);
         DASSERT(interface_metatable_register_idx == LUA_INTERFACE_METATABLE_REGISTER_INDEX);
+
+        sandbox_init_state(_L);
+
+        lua_rawgeti(_L, LUA_REGISTRYINDEX, LUA_CONTEXT_MATETABLE_INDEX);
+        lua_rawgeti(_L, LUA_REGISTRYINDEX, LUA_SANDBOX_BASE_INDEX);
+        lua_setfield(_L, -2, _lua_parent_index_key);
+        lua_pop(_L, 1);
     }
 protected:
     lua_State* _L;
@@ -886,6 +1052,7 @@ public:
         lua_newtable(_L); // create context table
         lua_rawgeti(_L, LUA_REGISTRYINDEX, LUA_CONTEXT_MATETABLE_INDEX); // get context metatable
         lua_setmetatable(_L, -2);
+        sandbox_init_context(_L, lua_gettop(_L));
 
         lua_pushcfunction(_L, &script_implements);
         lua_pushvalue(_L, -2);
@@ -1005,6 +1172,11 @@ inline void load_script(const iref<registry_handle>& context, const coid::token&
 #ifdef _DEBUG
     const int stack_top = lua_gettop(L);
 #endif
+
+    //only source code, precompiled bytecode isn't verified by the loader
+    if (script_code.first_char() == 27) {   //ESC, first byte of bytecode signatures
+        throw coid::exception() << script_path << ": binary chunks are not allowed";
+    }
 
     int res = luaL_loadbuffer(L, script_code._ptr, script_code.len(), script_path);
     if (res != 0) {
