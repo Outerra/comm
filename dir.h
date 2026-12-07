@@ -197,6 +197,10 @@ public:
     bool is_entry_subdirectory() const;     //< a directory, but not . or ..
     bool is_entry_regular() const;
 
+    /// @return true if the entry is a symbolic link or, on windows, a junction, see is_link
+    /// @note is_entry_directory and is_entry_regular tell the type of the link's target
+    bool is_entry_link() const;
+
     /// @brief Checks whether the given path exists on the physical device and determines its type.
     /// @param path The path to the file or directory to validate.
     /// @return
@@ -218,6 +222,13 @@ public:
     /// @return true if exists, false otherwise
     /// @note Unlike the syntax check, this function verifies the actual existence of the path on the file system.
     static bool is_valid_file(zstring arg);
+
+    /// @brief Checks whether the path is a symbolic link or, on windows, a junction
+    /// @param path The path to the link, a trailing separator is ignored
+    /// @return true if the path itself is a link, false if it's not or it doesn't exist
+    /// @note is_valid, stat and list_file_paths without report_links follow links, a link looks like its target to them
+    /// @note On windows other reparse points (cloud files, deduplicated files) are not links
+    static bool is_link(const token& path);
 
     static bool is_directory(ushort mode);
     static bool is_regular(ushort mode);
@@ -602,15 +613,18 @@ public:
         file,
         dir_exit,
         dir_enter,
+        dir_link,       //< a link to a directory (symlink, junction), only with list_file_paths' report_links
     };
 
     ///Lists all files with extension (extension = "" or "*" if all files) in directory with path using func functor.
     ///Lists also subdirectories paths when recursive_flags set
     /// @param mode - nest into subdirectories and calls callback fn in order specified by recursive_mode
     /// @param fn callback function(const charstr& file_path, recursion_mode mode)
+    /// @param report_links true to pass a link to a directory (symlink, junction) to fn as list_entry::dir_link in
+    ///     every mode, the link is not entered; false to list it as the directory it points to
     /// @note fn callback recursion_mode parameter invoked on each file or on directories upon entering or exisitng (or both)
     static bool list_file_paths(const token& path, const token& extension, recursion_mode mode,
-        const coid::function<void(const charstr&, list_entry)>& fn);
+        const coid::function<void(const charstr&, list_entry)>& fn, bool report_links = false);
 
     ///structure returned by ::find_files
     struct find_result {
@@ -855,8 +869,10 @@ private:
 
 #ifdef SYSTYPE_MSVC
     ints _handle = 0;
+    uint _attrib = 0;           //< the entry's file attributes from the listing, see is_entry_link
 #else
     DIR* _dir = 0;
+    uint8 _dtype = 0;           //< the entry's d_type from the listing, see is_entry_link
 #endif
 
 };

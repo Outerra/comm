@@ -169,6 +169,27 @@ bool directory::is_entry_regular() const
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// a junction or a symlink, not the other reparse points (cloud files, deduplicated files)
+static bool has_link_reparse_tag(const char* path)
+{
+    WIN32_FIND_DATAA data;
+    HANDLE h = FindFirstFileA(path, &data);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+
+    FindClose(h);
+
+    return data.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT || data.dwReserved0 == IO_REPARSE_TAG_SYMLINK;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+bool directory::is_entry_link() const
+{
+    // the listing gives the reparse point attribute, not the reparse tag
+    return (_attrib & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && has_link_reparse_tag(_curpath.c_str());
+}
+
+////////////////////////////////////////////////////////////////////////////////
 bool directory::is_directory(ushort mode)
 {
     return (_S_IFDIR & mode) != 0;
@@ -197,6 +218,25 @@ bool directory::is_valid_file(zstring arg)
         return false;
 
     return (v & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) == 0;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+bool directory::is_link(const token& path)
+{
+    const uint tlen = path.len();
+    if (tlen > 1 && tlen <= 3 && path[1] == ':')
+        return false;   // a drive root
+
+    charstr buf(STACK_STRING(tlen + 1));
+    buf = path;
+    treat_trailing_separator(buf, 0);
+    const char* p = buf.c_str();
+
+    uint v = GetFileAttributesA(p);
+    if (v == INVALID_FILE_ATTRIBUTES || (v & FILE_ATTRIBUTE_REPARSE_POINT) == 0)
+        return false;
+
+    return has_link_reparse_tag(p);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -345,6 +385,7 @@ const directory::xstat* directory::next()
 
     _curpath.resize(_baselen);
     _curpath << token::from_cstring(dir.name);
+    _attrib = dir.attrib;
     if (_stat64(_curpath.c_str(), &_st) == 0)
         return &_st;
 
