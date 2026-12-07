@@ -716,13 +716,14 @@ bool interface_register::register_interface(const meta::class_interface& ifcmeta
         return false;
     }
 
+    //compact only the module path, path compaction would mangle "::" in the
+    // interface name (a single letter namespace "a::b" reads as drive "a:")
+    charstr modpath;
+    uints hmod = directory::get_module_path(modpath, false, func);
+    directory::compact_path(modpath, '/');
+
     charstr tmp = ifcmeta.nsname;
-    tmp << "@meta*";
-
-    uints hmod = directory::get_module_path(tmp, true, func);
-
-    directory::compact_path(tmp, '/');
-    tmp << ':' << hmod;
+    tmp << "@meta*" << modpath << ':' << hmod;
 
     return reg.register_interface_creator(tmp, const_cast<void*>(func), &ifcmeta);
 }
@@ -746,13 +747,14 @@ bool interface_register::register_interface_creator(const token& ifcname, void* 
         return false;
     }
 
+    //compact only the module path, path compaction would mangle "::" in the
+    // interface name (a single letter namespace "a::b" reads as drive "a:")
+    charstr modpath;
+    uints hmod = directory::get_module_path(modpath, false, creator_ptr);
+    directory::compact_path(modpath, '/');
+
     charstr tmp = ifcname;
-    tmp << '*';
-
-    uints hmod = directory::get_module_path(tmp, true, creator_ptr);
-
-    directory::compact_path(tmp, '/');
-    tmp << ':' << hmod;
+    tmp << '*' << modpath << ':' << hmod;
 
     return reg.register_interface_creator(tmp, creator_ptr, ifcmeta);
 }

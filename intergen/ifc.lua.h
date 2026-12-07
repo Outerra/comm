@@ -80,9 +80,90 @@ static constexpr coid::token_literal _lua_include_key = "include";
 static constexpr coid::token_literal _lua_rebind_events_key = "rebind_events";
 
 const uint32 LUA_WEAK_REGISTRY_INDEX = 1;
-const uint32 LUA_WEAK_IFC_METATABLE_INDEX = 2;
+const uint32 LUA_CPTR_HOLDER_METATABLE_INDEX = 2;
 const uint32 LUA_CONTEXT_MATETABLE_INDEX = 3;
 const uint32 LUA_INTERFACE_METATABLE_REGISTER_INDEX = 4;
+
+//-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
+
+///Payload of the userdata that script objects use to hold C++ pointers.
+///Scripts can move these userdata between tables, but they can neither create
+/// one nor change its contents, so once a userdata is verified to carry the
+/// private holder metatable, the pointer and the interface hash stored next to
+/// it can be trusted. Dispatchers check the hash before casting the pointer,
+/// so a holder copied from an object of another interface is rejected.
+struct cptr_holder
+{
+    enum : uint32 {
+        weak = 1,                       //< holder owns a strong ref of a weak object, released on gc
+    };
+
+    void* ptr;                          //< dispatcher or interface pointer
+    int32 hash;                         //< hash id of the interface the pointer belongs to
+    uint32 flags;
+};
+
+///Push a new pointer holder userdata on the stack
+inline cptr_holder* push_cptr_holder(lua_State* L, void* ptr, int32 hash)
+{
+    cptr_holder* h = static_cast<cptr_holder*>(lua_newuserdata(L, sizeof(cptr_holder)));
+    h->ptr = ptr;
+    h->hash = hash;
+    h->flags = 0;
+
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_CPTR_HOLDER_METATABLE_INDEX);
+    lua_setmetatable(L, -2);
+    return h;
+}
+
+///Get the pointer holder at given stack index
+///@return holder, or nullptr if the value is not a holder made by push_cptr_holder
+inline cptr_holder* to_cptr_holder(lua_State* L, int idx)
+{
+    if (lua_type(L, idx) != LUA_TUSERDATA || lua_objlen(L, idx) != sizeof(cptr_holder))
+        return nullptr;
+
+    if (!lua_getmetatable(L, idx))
+        return nullptr;
+
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_CPTR_HOLDER_METATABLE_INDEX);
+    const bool ours = lua_rawequal(L, -1, -2) != 0;
+    lua_pop(L, 2);
+
+    return ours ? static_cast<cptr_holder*>(lua_touserdata(L, idx)) : nullptr;
+}
+
+///Get the pointer holder stored in field key of the object table at given stack index
+///@param hash interface hash the holder must belong to, 0 to accept any interface
+///@return holder, or nullptr if the value is not an object table with a valid holder
+inline cptr_holder* get_object_cptr_holder(lua_State* L, int idx, const coid::token& key, int32 hash)
+{
+    if (!lua_istable(L, idx))
+        return nullptr;
+
+    if (idx < 0 && idx > LUA_REGISTRYINDEX)
+        idx = lua_gettop(L) + idx + 1;
+
+    //raw access, the holder must be in the object table itself, not inherited through __index
+    lua_pushlstring(L, key.ptr(), key.len());
+    lua_rawget(L, idx);
+    cptr_holder* h = to_cptr_holder(L, -1);
+    lua_pop(L, 1);
+
+    if (!h || (hash != 0 && h->hash != hash))
+        return nullptr;
+
+    return h;
+}
+
+///Get the pointer stored in field key of the object table at given stack index
+///@param hash interface hash the pointer must belong to, 0 to accept any interface
+///@return pointer, or nullptr if the value is not an object of the interface
+inline void* get_object_cptr(lua_State* L, int idx, const coid::token& key, int32 hash)
+{
+    cptr_holder* h = get_object_cptr_holder(L, idx, key, hash);
+    return h ? h->ptr : nullptr;
+}
 
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 
@@ -445,10 +526,13 @@ inline int ctx_log(lua_State* L) {
 
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 
+///__gc of pointer holders, releases the strong ref held by weak script objects
 inline int lua_iref_release_callback(lua_State* L) {
-    if (lua_isuserdata(L, -1)) {
-        coid::ref_intrusive_base* obj = reinterpret_cast<coid::ref_intrusive_base*>(*static_cast<size_t*>(lua_touserdata(L, -1)));
-        obj->decrease_strong_counter();
+    //only called for userdata with the private holder metatable
+    cptr_holder* h = static_cast<cptr_holder*>(lua_touserdata(L, 1));
+    if (h && (h->flags & cptr_holder::weak) && h->ptr) {
+        h->flags &= ~cptr_holder::weak;
+        static_cast<coid::ref_intrusive_base*>(h->ptr)->decrease_strong_counter();
     }
 
     return 0;
@@ -657,9 +741,8 @@ inline bool is_interface_table(lua_State* L, int index)
     }
 
     return lua_istable(L, index)
-        && lua_hasfield(L, index, _lua_dispatcher_cptr_key)
-        && lua_hasfield(L, index, _lua_interface_cptr_key)
-        && lua_hasfield(L, index, _lua_class_hash_key)
+        && get_object_cptr_holder(L, index, _lua_dispatcher_cptr_key, 0)
+        && get_object_cptr_holder(L, index, _lua_interface_cptr_key, 0)
         && lua_hasfield(L, index, _lua_parent_index_key);
 }
 
@@ -766,11 +849,14 @@ private:
         int weak_register_idx = luaL_ref(_L, LUA_REGISTRYINDEX); // ensure the table for storing weak
         DASSERT(weak_register_idx == LUA_WEAK_REGISTRY_INDEX);   //references to be at index 1 in LUA_REGISTRYINDEX table
 
-        lua_createtable(_L, 0, 1);
+        //private metatable identifying pointer holders, hidden from getmetatable()
+        lua_createtable(_L, 0, 2);
         lua_pushcfunction(_L, &lua_iref_release_callback);
         lua_setfield(_L, -2, _lua_gc_key);
-        int weak_metatable_idx = luaL_ref(_L, LUA_REGISTRYINDEX);
-        DASSERT(weak_metatable_idx == LUA_WEAK_IFC_METATABLE_INDEX);
+        lua_pushboolean(_L, 0);
+        lua_setfield(_L, -2, "__metatable");
+        int holder_metatable_idx = luaL_ref(_L, LUA_REGISTRYINDEX);
+        DASSERT(holder_metatable_idx == LUA_CPTR_HOLDER_METATABLE_INDEX);
 
 
         lua_createtable(_L, 0, 1);
@@ -888,9 +974,9 @@ inline void print_registry(lua_State* L)
             {
                 result << "LUA_CONTEXT_MATETABLE_INDEX";
             }
-            else if (index == LUA_WEAK_IFC_METATABLE_INDEX)
+            else if (index == LUA_CPTR_HOLDER_METATABLE_INDEX)
             {
-                result << "LUA_WEAK_IFC_METATABLE_INDEX";
+                result << "LUA_CPTR_HOLDER_METATABLE_INDEX";
             }
 
 
@@ -1222,19 +1308,12 @@ public:
 template<class T>
 inline T* unwrap_interface(lua_State* L)
 {
-    if (!lua_istable(L, -1)) return 0;
+    cptr_holder* h = get_object_cptr_holder(L, -1, _lua_interface_cptr_key, 0);
+    if (!h || !h->ptr) return 0;
 
-    if (!lua_hasfield(L, -1, _lua_interface_cptr_key) || !lua_hasfield(L, -1, _lua_class_hash_key)) return 0;
+    intergen_interface* p = static_cast<intergen_interface*>(h->ptr);
 
-    lua_getfield(L, -1, _lua_interface_cptr_key);
-    intergen_interface* p = reinterpret_cast<intergen_interface*>(*static_cast<size_t*>(lua_touserdata(L, -1)));
-    lua_pop(L, 1);
-
-    lua_getfield(L, -1, _lua_class_hash_key);
-    int hashid = static_cast<int>(lua_tointeger(L, -1));
-    lua_pop(L, 1);
-
-    if (hashid != p->intergen_hash_id())    //sanity check
+    if (h->hash != p->intergen_hash_id())    //sanity check
         return 0;
 
     if (!p->iface_is_derived(T::HASHID))

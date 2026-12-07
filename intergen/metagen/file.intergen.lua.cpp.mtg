@@ -219,8 +219,11 @@ __declspec(noinline) int $..name$_lua_dispatcher::lua_$name$$@order$_exc(lua_Sta
 #endif
 
     try {
-         // the first argument must be valid "self" object
-        if (!lua_istable(L, 1) || !lua_hasfield(L, 1, ::lua::_lua_dispatcher_cptr_key)) {
+        // the first argument must be valid "self" object of this interface
+        $..name$_lua_dispatcher* ifc = static_cast<$..name$_lua_dispatcher*>(
+            ::lua::get_object_cptr(L, 1, ::lua::_lua_dispatcher_cptr_key, int32($..hash$u)));
+
+        if (!ifc) {
             coid::charstr tmp = "Caller is not valid object in ";
             tmp << "$..name$.$name$";
             tmp << "!(Maybe you called the method with 'self.$name$' instead of 'self:$name$ !')";
@@ -234,12 +237,6 @@ __declspec(noinline) int $..name$_lua_dispatcher::lua_$name$$@order$_exc(lua_Sta
             tmp << "$..name$.$name$";
             throw coid::exception(tmp);
         }
-
-        lua_getfield(L, 1, ::lua::_lua_dispatcher_cptr_key);
-
-        $..name$_lua_dispatcher* ifc = reinterpret_cast<$..name$_lua_dispatcher*>(
-        *static_cast<size_t*>(lua_touserdata(L, -1)));
-        lua_pop(L, 1);
 
         auto R_ = ifc ? ifc->_real() : 0;
         if (!R_) {
@@ -776,17 +773,8 @@ _declspec(noinline) int $name$_lua_dispatcher::luarebind_events_exc(lua_State* L
 {
 $-(if ?event)$
     try {
-        if (!lua_istable(L,-2) || !lua_hasfield(L, -2, ::lua::_lua_dispatcher_cptr_key))
-            return 0;
-
-        lua_getfield(L, -2, ::lua::_lua_dispatcher_cptr_key);
-        if (!lua_isuserdata(L,-1))
-            return 0;
-
-        $ns suffix="::"$lua::$name$_lua_dispatcher* ifc = reinterpret_cast<$ns suffix="::"$lua::$name$_lua_dispatcher*>
-            (*static_cast<size_t*>(lua_touserdata(L,-1)));
-
-        lua_pop(L, 1); // pop user data
+        $ns suffix="::"$lua::$name$_lua_dispatcher* ifc = static_cast<$ns suffix="::"$lua::$name$_lua_dispatcher*>(
+            ::lua::get_object_cptr(L, -2, ::lua::_lua_dispatcher_cptr_key, int32($hash$u)));
 
         // now only script object with events is on the top of the stack
 
@@ -910,16 +898,19 @@ iref<::lua::registry_handle> $name$_lua_dispatcher::create_interface_object(cons
     lua_pushvalue(L, -1);
     lua_setmetatable(L, -2);
 
-    void * cptr_holder = lua_newuserdata(L, sizeof(size_t));
-    *static_cast<size_t*>(cptr_holder) = reinterpret_cast<size_t>(this);
-    lua_setfield(L, -2, ::lua::_lua_dispatcher_cptr_key);
+    // typed pointer holders (see ::lua::cptr_holder), set raw so a __newindex
+    // of a bound script table can't intercept them
+    lua_pushtoken(L, ::lua::_lua_dispatcher_cptr_key);
+    ::lua::cptr_holder* dispatcher_holder = ::lua::push_cptr_holder(L, this, int32($hash$u));
+    lua_rawset(L, -3);
 
-    cptr_holder = lua_newuserdata(L, sizeof(size_t));
-    *static_cast<size_t*>(cptr_holder) = reinterpret_cast<size_t>(this->intergen_real_interface());
-    lua_setfield(L, -2, ::lua::_lua_interface_cptr_key);
+    lua_pushtoken(L, ::lua::_lua_interface_cptr_key);
+    ::lua::push_cptr_holder(L, this->intergen_real_interface(), int32($hash$u));
+    lua_rawset(L, -3);
 
+    lua_pushtoken(L, ::lua::_lua_class_hash_key);
     lua_pushnumber(L, ints($hash$));
-    lua_setfield(L, -2, ::lua::_lua_class_hash_key);
+    lua_rawset(L, -3);
 
 
     if (0)
@@ -963,10 +954,8 @@ iref<::lua::registry_handle> $name$_lua_dispatcher::create_interface_object(cons
 
     if (make_weak) {
         obj = new ::lua::weak_registry_handle(L);
-        lua_getfield(L, -1, ::lua::_lua_dispatcher_cptr_key);
-        lua_rawgeti(L, LUA_REGISTRYINDEX, ::lua::LUA_WEAK_IFC_METATABLE_INDEX);
-        lua_setmetatable(L,-2);
-        lua_pop(L, 1);
+        // the holder keeps the dispatcher alive until it's collected (see lua_iref_release_callback)
+        dispatcher_holder->flags |= ::lua::cptr_holder::weak;
         increase_strong_counter();
     }
     else {
@@ -1554,8 +1543,11 @@ __declspec(noinline) int $..name$_lua_dispatcher::lua_$name$$@order$_exc(lua_Sta
 
     try {
 
-        // the first argument must be valid "self" object
-        if (!lua_istable(L, 1) || !lua_hasfield(L, 1, ::lua::_lua_dispatcher_cptr_key)) {
+        // the first argument must be valid "self" object of this interface
+        $..name$_lua_dispatcher* dispatcher = static_cast<$..name$_lua_dispatcher*>(
+            ::lua::get_object_cptr(L, 1, ::lua::_lua_dispatcher_cptr_key, int32($..hash$u)));
+
+        if (!dispatcher) {
             coid::charstr tmp = "Caller is not valid object in ";
             tmp << "$..name$.$name$";
             tmp << "!(Maybe you called the method with 'self.$name$' instead of 'self:$name$ !')";
@@ -1569,12 +1561,6 @@ __declspec(noinline) int $..name$_lua_dispatcher::lua_$name$$@order$_exc(lua_Sta
             tmp << "$..name$.$name$";
             throw coid::exception(tmp);
         }
-
-        lua_getfield(L, 1, ::lua::_lua_dispatcher_cptr_key);
-
-        $..name$_lua_dispatcher* dispatcher = reinterpret_cast<$..name$_lua_dispatcher*>(
-        *static_cast<size_t*>(lua_touserdata(L, -1)));
-        lua_pop(L, 1);
 
         ::$....nsx$$....class$* R_ = reinterpret_cast<::$....nsx$$....class$*>(dispatcher->ifc.ready());
 
@@ -1699,16 +1685,18 @@ iref<::lua::registry_handle> $name$_lua_dispatcher::create_interface_object(cons
     lua_pushvalue(L, -1);
     lua_setmetatable(L, -2);
 
-    void * cptr_holder = lua_newuserdata(L, sizeof(size_t));
-    *static_cast<size_t*>(cptr_holder) = reinterpret_cast<size_t>(this);
-    lua_setfield(L, -2, ::lua::_lua_dispatcher_cptr_key);
+    // typed pointer holders (see ::lua::cptr_holder)
+    lua_pushtoken(L, ::lua::_lua_dispatcher_cptr_key);
+    ::lua::push_cptr_holder(L, this, int32($hash$u));
+    lua_rawset(L, -3);
 
-    cptr_holder = lua_newuserdata(L, sizeof(size_t));
-    *static_cast<size_t*>(cptr_holder) = reinterpret_cast<size_t>(nullptr); /// do we really need interface ptr?
-    lua_setfield(L, -2, ::lua::_lua_interface_cptr_key);
+    lua_pushtoken(L, ::lua::_lua_interface_cptr_key);
+    ::lua::push_cptr_holder(L, nullptr, int32($hash$u)); /// do we really need interface ptr?
+    lua_rawset(L, -3);
 
+    lua_pushtoken(L, ::lua::_lua_class_hash_key);
     lua_pushnumber(L, ints($hash$));
-    lua_setfield(L, -2, ::lua::_lua_class_hash_key);
+    lua_rawset(L, -3);
 
 
     if (0)

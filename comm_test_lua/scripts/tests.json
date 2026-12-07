@@ -1755,5 +1755,40 @@
 		"script_class_name": "parent_class_ifc",
 		"call_event_with_default_body": false,
 		"should_throw": true
+	},
+	{
+		"script_path": "forge_0.lua",
+		"int_result": 0,
+		"script_class_name": "parent_class_ifc",
+		"call_event_with_default_body": false,
+		"should_throw": true
+	},
+	{
+		"script_path": "forge_1.lua",
+		"int_result": 0,
+		"script_class_name": "parent_class_ifc",
+		"call_event_with_default_body": false,
+		"should_throw": true
+	},
+	{
+		"script_path": "forge_2.lua",
+		"int_result": 0,
+		"script_class_name": "parent_class_ifc",
+		"call_event_with_default_body": false,
+		"should_throw": true
+	},
+	{
+		"script_path": "forge_3.lua",
+		"int_result": 0,
+		"script_class_name": "parent_class_ifc",
+		"call_event_with_default_body": false,
+		"should_throw": true
+	},
+	{
+		"script_path": "forge_4.lua",
+		"int_result": 77,
+		"script_class_name": "parent_class_ifc",
+		"call_event_with_default_body": false,
+		"should_throw": false
 	}
 ]

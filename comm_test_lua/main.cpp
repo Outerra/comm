@@ -10,6 +10,8 @@
 #include <comm/log/logger.h>
 #include <comm/metastream/fmtstreamjson.h>
 #include <comm/binstream/filestream.h>
+
+COIDLOG_MODULE(comm_test_lua);
 #include <comm/metastream/fmtstreamjson.h>
 
 constexpr coid::token fail_prefix = "fail_"_T;
@@ -948,7 +950,7 @@ int main()
 
     if (!file_stream.is_open())
     {
-        coidlog_error("", "Can't open file with tests!");
+        coidlog_error("Can't open file with tests!");
         return -1;
     }
 
@@ -960,7 +962,7 @@ int main()
     }
     catch (coid::exception& e)
     {
-        coidlog_error("", e.c_str());
+        coidlog_error(e.c_str());
         logger->terminate();
         logger.release();
         return -1;
@@ -1066,31 +1068,31 @@ int main()
         all_passed &= results[i]._passed;
         passed_count += results[i]._passed ? 1 : 0;
 
-        coidlog_none("", "Test name: " << tests[i]._test_name);
+        coidlog_none("Test name: " << tests[i]._test_name);
         if (results[i]._passed)
         {
-            coidlog_none("", "Result: SUCCEEDED");
+            coidlog_none("Result: SUCCEEDED");
         }
         else 
         {
-            coidlog_error("", "Result: FAILED");
+            coidlog_error("Result: FAILED");
         }
         
         if (!results[i]._error_message.is_empty())
         {
-            coidlog_warning("", "Warning:Error message:" << results[i]._error_message);
+            coidlog_warning("Warning:Error message:" << results[i]._error_message);
         }
     }
 
-    coidlog_none("", "Test passed : " << passed_count << " of " << tests.size());
+    coidlog_none("Test passed : " << passed_count << " of " << tests.size());
 
     if (all_passed)
     {
-        coidlog_none("", "Info:TESTS SUCCEEDED!");
+        coidlog_none("Info:TESTS SUCCEEDED!");
     }
     else 
     {
-        coidlog_error("", "TESTS FAILED!");
+        coidlog_error("TESTS FAILED!");
     }
 
     a::factory::shutdown();
