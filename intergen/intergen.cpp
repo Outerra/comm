@@ -10,6 +10,8 @@
 #include "../hash/hashkeyset.h"
 #include "ig.h"
 
+#include <chrono>
+
 //debug string:
 // [inputs] $(ProjectDir)..\..\..\intergen\metagen
 // $(ProjectDir)..\..\..\comm_test\intergen\test.hpp $(ProjectDir)..\..\..\intergen\metagen
@@ -21,6 +23,12 @@ stdoutstream out;
 ///The empty <file>.intergen.luajit.stamp or <file>.intergen.luau.stamp tells which one the files
 /// were generated for: the build rule lists it as an output, so switching the backend regenerates them.
 static bool _luau = false;
+
+///Include directories for the enum search (-I switch, semicolon separated lists)
+static dynarray<charstr> _incdirs;
+
+///Only list the enums used by interfaces, don't generate anything (-enums switch)
+static bool _dump_enums = false;
 
 ////////////////////////////////////////////////////////////////////////////////
 ///
@@ -34,6 +42,7 @@ struct File
 
     dynarray<Class> classes;
     dynarray<File> dependencies;
+    dynarray<charstr> enum_deps;            //< files with enum definitions used by interfaces
     dynarray<paste_block> pasters;
     dynarray<forward> fwds;
     dynarray<charstr> pastedefers;          //< pasted before the generated class definition
@@ -303,12 +312,15 @@ void generate_ig(File& file, charstr& tdir, charstr& fdir)
     fdir.resize(flen);
     fdir << file.fname << ".intergen.deps";
 
-    if (file.dependencies.size() > 0) {
+    if (file.dependencies.size() > 0 || file.enum_deps.size() > 0) {
         out << "writing " << fdir << " ...\n";
 
         charstr txt;
         for (const File& f : file.dependencies) {
             txt << f.fpath << "\r\n";
+        }
+        for (const charstr& f : file.enum_deps) {
+            txt << f << "\r\n";
         }
 
         bofstream bof(fdir);
@@ -356,6 +368,174 @@ void generate_ig(File& file, charstr& tdir, charstr& fdir)
 }
 
 void test();
+
+////////////////////////////////////////////////////////////////////////////////
+static void add_enum_ref(Interface& ifc, const EnumDesc& e)
+{
+    if (!ifc.enums.find_if([&](const EnumDesc& x) { return x.nsname == e.nsname; }))
+        *ifc.enums.add() = e;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+///Resolve enum types in an argument (and in the template arguments of its type)
+static void resolve_arg_enums(enum_index& idx, MethodIG::Arg& a, const MethodIG& m,
+    const dynarray<charstr>& scope, Interface& ifc)
+{
+    if (a.callback) {
+        for (MethodIG::Arg& ca : a.callback->args)
+            resolve_arg_enums(idx, ca, *a.callback, scope, ifc);
+        resolve_arg_enums(idx, a.callback->ret, *a.callback, scope, ifc);
+    }
+
+    token bt = a.basetype;
+    bt.trim_whitespace();
+    if (!bt || bt == "void"_T)
+        return;
+
+    //find qualified identifier runs in the type: ns::type<ns::type2, ...>
+    bool first = true;
+    token rest = bt;
+    while (rest) {
+        const char* p = rest.ptr();
+        const char* e = rest.ptre();
+        while (p < e && !(::isalpha((unsigned char)*p) || *p == '_' || *p == ':')) ++p;
+        if (p >= e)
+            break;
+
+        const char* b = p;
+        while (p < e && (::isalnum((unsigned char)*p) || *p == '_' || (*p == ':' && p + 1 < e && p[1] == ':'))) {
+            if (*p == ':') ++p;
+            ++p;
+        }
+        if (p == b) {
+            //lone ':'
+            rest = token(p + 1, e);
+            continue;
+        }
+        token run(b, p);
+        rest = token(p, e);
+
+        static const token builtins[] = {
+            "const"_T, "volatile"_T, "unsigned"_T, "signed"_T, "char"_T, "short"_T, "int"_T, "long"_T,
+            "float"_T, "double"_T, "bool"_T, "void"_T, "int8"_T, "int16"_T, "int32"_T, "int64"_T,
+            "uint8"_T, "uint16"_T, "uint32"_T, "uint64"_T, "uint"_T, "ints"_T, "uints"_T, "iref"_T, "ref"_T
+        };
+        bool builtin = false;
+        for (const token& bi : builtins)
+            if (run == bi) builtin = true;
+        if (builtin || !run) {
+            first = false;
+            continue;
+        }
+
+        bool ambiguous = false;
+        const EnumDesc* en = idx.resolve(run, scope, &ambiguous);
+
+        if (en) {
+            if (first && run == bt)
+                a.enumtype = en->nsname;
+            add_enum_ref(ifc, *en);
+
+            if (!en->bvalid)
+                out << en->file << '(' << en->line << "): warning: some values of enum " << en->nsname
+                    << " couldn't be evaluated, they won't be available in scripts\n";
+            if (en->bcond)
+                out << en->file << '(' << en->line << "): warning: enum " << en->nsname
+                    << " contains preprocessor conditionals, values may not match the compiled ones\n";
+        }
+        else if (ambiguous)
+            out << m.file << '(' << m.line << "): warning: enum type " << run << " is ambiguous, use a qualified name\n";
+        else if (first && a.struct_type == meta::arg::ex_type::enuma)
+            out << m.file << '(' << m.line << "): warning: enum type " << run << " not found in included headers\n";
+
+        first = false;
+    }
+}
+
+////////////////////////////////////////////////////////////////////////////////
+///Find enum types used by interfaces, by scanning the header and its includes
+static void resolve_enums(File& file)
+{
+    enum_index idx;
+    for (const charstr& d : _incdirs)
+        idx.add_include_dirs(d);
+
+    idx.add_root(file.fpath);
+    for (const File& f : file.dependencies)
+        idx.add_root(f.fpath);
+
+    auto t0 = std::chrono::steady_clock::now();
+
+    for (Class& c : file.classes)
+    {
+        dynarray<charstr> scope;
+        for (const charstr& ns : c.namespaces)
+            if (ns)
+                *scope.add() = ns;
+        *scope.add() = c.classname;
+
+        auto process = [&](Interface& ifc) {
+            for (MethodIG& m : ifc.method) {
+                for (MethodIG::Arg& a : m.args)
+                    resolve_arg_enums(idx, a, m, scope, ifc);
+                resolve_arg_enums(idx, m.ret, m, scope, ifc);
+            }
+            for (MethodIG& m : ifc.event) {
+                for (MethodIG::Arg& a : m.args)
+                    resolve_arg_enums(idx, a, m, scope, ifc);
+                resolve_arg_enums(idx, m.ret, m, scope, ifc);
+            }
+            for (MethodIG& m : ifc.callback) {
+                for (MethodIG::Arg& a : m.args)
+                    resolve_arg_enums(idx, a, m, scope, ifc);
+                resolve_arg_enums(idx, m.ret, m, scope, ifc);
+            }
+        };
+
+        for (Interface& ifc : c.iface_refc)
+            process(ifc);
+        for (Interface& ifc : c.iface_data)
+            process(ifc);
+    }
+
+    if (idx.files_scanned() == 0)
+        return;
+
+    uint nused = 0;
+    charstr fpath = file.fpath;
+    directory::compact_path(fpath, '\\');
+
+    for (Class& c : file.classes)
+    {
+        auto collect = [&](Interface& ifc) {
+            for (const EnumDesc& e : ifc.enums) {
+                ++nused;
+
+                //dependency on the file with the enum definition
+                charstr ef = e.file;
+                directory::compact_path(ef, '\\');
+                if (ef.cmpeqi(fpath))
+                    continue;
+                if (file.enum_deps.find_if([&](const charstr& x) { return x.cmpeqi(ef); }))
+                    continue;
+                *file.enum_deps.add() = ef;
+
+                directory::xstat st;
+                if (directory::stat(ef, &st) && st.st_mtime > file.mtime)
+                    file.mtime = st.st_mtime;
+            }
+        };
+
+        for (Interface& ifc : c.iface_refc)
+            collect(ifc);
+        for (Interface& ifc : c.iface_data)
+            collect(ifc);
+    }
+
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    out << "enums: " << nused << " used by interfaces, " << idx.enums_found() << " found in "
+        << idx.files_scanned() << " scanned files (" << (int64)ms << " ms)\n";
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 int generate_index(const charstr& path)
@@ -458,6 +638,12 @@ int main(int argc, char* argv[])
 
             if (opt == "-luau"_T)
                 _luau = true;
+            else if (opt == "-enums"_T)
+                _dump_enums = true;
+            else if (opt == "-I"_T && i + 1 < argc)
+                *_incdirs.add() = argv[++i];
+            else if (opt.begins_with("-I"_T))
+                *_incdirs.add() = opt.ptr() + 2;
             else {
                 out << "unknown option " << opt << '\n';
                 return -1;
@@ -467,8 +653,10 @@ int main(int argc, char* argv[])
     }
 
     if (argc < 3) {
-        out << "usage: intergen [-luau] <file>.hpp template-path\n"
-            "  -luau   generate Luau script bindings instead of LuaJIT ones (same file names)\n";
+        out << "usage: intergen [-luau] [-I dir1;dir2...] <file>.hpp template-path\n"
+            "  -luau   generate Luau script bindings instead of LuaJIT ones (same file names)\n"
+            "  -I      include directories to search for enum types used in interfaces\n"
+            "  -enums  only list enum types used by interfaces, without generating files\n";
         return -1;
     }
 
@@ -490,6 +678,49 @@ int main(int argc, char* argv[])
     int rv = cgf.parse(argv[1], "intergen.cpp", __LINE__);
     if (rv)
         return rv;
+
+    resolve_enums(cgf);
+
+    if (_dump_enums) {
+        for (Class& c : cgf.classes) {
+            auto dump = [&](Interface& ifc) {
+                for (const EnumDesc& e : ifc.enums) {
+                    out << ifc.name << ": " << (e.bscoped ? "enum class " : "enum ") << e.nsname;
+                    if (e.underlying)
+                        out << " : " << e.underlying;
+                    if (e.bflags)
+                        out << " [flags]";
+                    if (e.bstring)
+                        out << " [string]";
+                    out << "  (" << e.file << '(' << e.line << "))\n";
+                    if (e.doc)
+                        out << "    /// " << e.doc << '\n';
+                    for (const EnumValue& v : e.values) {
+                        out << "    " << v.name << " = ";
+                        if (v.bvalid) out << v.value; else out << '?';
+                        if (v.doc)
+                            out << "    //< " << v.doc;
+                        out << '\n';
+                    }
+                }
+                auto args = [&](const dynarray<MethodIG>& ms) {
+                    for (const MethodIG& m : ms) {
+                        if (m.ret.enumtype)
+                            out << "    " << m.name << " returns " << m.ret.enumtype << '\n';
+                        for (const MethodIG::Arg& a : m.args)
+                            if (a.enumtype)
+                                out << "    " << m.name << '(' << a.name << ") : " << a.enumtype << '\n';
+                    }
+                };
+                args(ifc.method);
+                args(ifc.event);
+            };
+            for (Interface& ifc : c.iface_refc) dump(ifc);
+            for (Interface& ifc : c.iface_data) dump(ifc);
+        }
+        out.flush();
+        return 0;
+    }
 
 
     //generate

@@ -152,6 +152,32 @@ Interface destructor can be propagated as a special method of the host class, de
         ifc_fnx(~) void destroy();
 ```
 
+### Enum types
+
+Intergen finds the declarations of enum types used in the arguments and return values of interface methods, events and callbacks, including enums used as template arguments (e.g. `dynarray<EType>`). It scans the interface header and the headers it includes, without running the preprocessor:
+
+* all `#include` directives are followed, including those in inactive `#if` branches; quoted includes relative to the including file first, then via the include directories (the `-I` switch, the build rule passes the project's `AdditionalIncludeDirectories`), then via the parent directories of the interface header; includes that can't be found (system headers) are skipped
+* contents of `/*ifc{ }ifc*/` blocks are scanned as code
+* the type is looked up from the scope of the host class outwards, then by a unique match of the name suffix; `using` and `typedef` aliases are followed
+* enumerator values are evaluated, including expressions referencing other enumerators (`A = B * 2`, `F = 1 << 3`, `AB = A | B`); values that can't be evaluated are left out with a warning
+* doc comments before the enum and the enumerators (`///`, `/** */`) and trailing comments on the same line (`//<`) are collected
+
+The files with enum declarations are added to the `.intergen.deps` file, so changing them regenerates the interface.
+
+Script bindings get a read-only table for each enum, accessible on the interface object under the enum name:
+
+```lua
+    obj:set_shape(obj.EShape.SHAPE_BOX)
+    if obj:get_state() == obj.net_state.STARTED then ... end
+```
+
+* enumerators starting with an underscore (e.g. `_Count`) are not exposed to scripts
+* enums with a metastream operator using `enum_class_type` or `enum_class_flags_type` are streamed as strings, their tables contain the value names instead of numbers
+
+Enum info is also available in templates (`enums` array on the interface, `enum` member with the qualified enum name on arguments) and in the generated docs metadata.
+
+Use `intergen -enums [-I dirs] <file>.hpp <template-path>` to list the enum types found for interfaces in a header without generating anything.
+
 ### Obtaining interfaces to C++ objects
 
 When a client wants to obtain interface to a host object, it needs to call a special static method of the interface named **creator**. Creators are static host class methods that allow clients to connect to a host object. There can be several creators defined on the host class, and what object instance they return depends solely on their implementation. One can have creator that returns a singleton object, and so all clients would retrieve interfaces to the same object. Or a creator can create a new instance of the host class, or fetch an existing one based on optional parameters declared for the creator method.

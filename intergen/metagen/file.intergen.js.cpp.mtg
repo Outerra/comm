@@ -717,6 +717,17 @@ $-[method !static !destroy !internal !operator]$
         ot->Set(v8::symbol("$name$", iso), v8::FunctionTemplate::New(iso, &v8_$name$$@order$));
 $-[/method]$
 
+$-[enums]$
+        {
+            //enum $nsname$
+            v8::Local<v8::ObjectTemplate> et = v8::ObjectTemplate::New(iso);
+$-[values ?valid !internal]$
+            et->Set(v8::symbol("$name$", iso), $(if ?..string)$v8::string_utf8("$name$", iso)$(elif)$v8::Number::New(iso, $value$.0)$(/if)$, v8::ReadOnly);
+$-[/values]$
+            ot->Set(v8::symbol("$name$", iso), et, v8::ReadOnly);
+        }
+$-[/enums]$
+
         ot->Set(v8::symbol("$$log", iso), v8::FunctionTemplate::New(iso, &::js::script_handle::console_log));
         ot->Set(v8::symbol("$$query_interface", iso), v8::FunctionTemplate::New(iso, &::js::script_handle::query_interface));
         ot->Set(v8::symbol("$$rebind_events", iso), v8::FunctionTemplate::New(iso, &v8rebind_events));

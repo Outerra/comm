@@ -1085,6 +1085,16 @@ $-(if ?event)$
     lua_setfield(L, -2, ::lua::_lua_rebind_events_key);
 
 $-(/if)$
+$-[enums]$
+    lua_createtable(L, 0, 0); // enum $nsname$
+$-[values ?valid !internal]$
+    $(if ?..string)$lua_pushstring(L, "$name$");$(elif)$lua_pushnumber(L, $value$.0);$(/if)$
+    lua_setfield(L, -2, "$name$");
+$-[/values]$
+    lua_setreadonly(L, -1, true); // enum tables are shared by all contexts
+    lua_setfield(L, -2, "$name$");
+
+$-[/enums]$
     lua_setreadonly(L, -1, true); // scripts can't modify method tables shared by all contexts
 
     if (push)
@@ -1780,6 +1790,16 @@ $-(if ?event)$
     lua_setfield(L, -2, ::lua::_lua_rebind_events_key);
 
 $-(/if)$
+$-[enums]$
+    lua_createtable(L, 0, 0); // enum $nsname$
+$-[values ?valid !internal]$
+    $(if ?..string)$lua_pushstring(L, "$name$");$(elif)$lua_pushnumber(L, $value$.0);$(/if)$
+    lua_setfield(L, -2, "$name$");
+$-[/values]$
+    lua_setreadonly(L, -1, true); // enum tables are shared by all contexts
+    lua_setfield(L, -2, "$name$");
+
+$-[/enums]$
     lua_setreadonly(L, -1, true); // scripts can't modify method tables shared by all contexts
 
     if (push)

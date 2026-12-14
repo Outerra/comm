@@ -128,6 +128,97 @@ struct forward
 
 
 ////////////////////////////////////////////////////////////////////////////////
+///Enum value, extracted from the enum declaration
+struct EnumValue
+{
+    charstr name;
+    charstr doc;                        //< leading doc comment or trailing comment on the same line
+    int64 value = 0;
+    bool bvalid = true;                 //< false if the value expression couldn't be evaluated
+
+    friend metastream& operator || (metastream& m, EnumValue& p)
+    {
+        return m.compound_type(p, [&]()
+        {
+            m.member("name", p.name);
+            m.member("value", p.value);
+            m.member("doc", p.doc);
+            m.member("valid", p.bvalid);
+            m.member_type<bool>("internal", [](bool) {}, [&]() { return p.name.first_char() == '_'; });
+        });
+    }
+};
+
+///Enum type info found by scanning the interface header and its include files
+struct EnumDesc
+{
+    charstr name;                       //< enum name
+    charstr nsname;                     //< fully qualified name (without leading ::)
+    dynarray<charstr> nss;              //< enclosing namespaces and classes
+    charstr underlying;                 //< underlying type, if specified
+    charstr doc;
+    charstr file;                       //< file where the enum is defined
+    int line = 0;
+
+    bool bscoped = false;               //< enum class
+    bool bflags = false;                //< looks like a bit flags enum
+    bool bvalid = true;                 //< all values were evaluated
+    bool bcond = false;                 //< preprocessor conditionals inside the enum body
+    bool bstring = false;               //< has a metastream operator streaming it as a string (enum_class_type)
+
+    dynarray<EnumValue> values;
+
+    friend metastream& operator || (metastream& m, EnumDesc& p)
+    {
+        return m.compound_type(p, [&]()
+        {
+            m.member("name", p.name);
+            m.member("nsname", p.nsname);
+            m.member("ns", p.nss);
+            m.member("underlying", p.underlying);
+            m.member("doc", p.doc);
+            m.member("file", p.file);
+            m.member("line", p.line);
+            m.member("scoped", p.bscoped);
+            m.member("flags", p.bflags);
+            m.member("valid", p.bvalid);
+            m.member("string", p.bstring);
+            m.member("values", p.values);
+        });
+    }
+};
+
+///Index of enums found in the interface header and the headers it includes (ig-enum.cpp)
+///Include files are scanned lazily on the first lookup, without preprocessing
+class enum_index
+{
+public:
+    enum_index();
+    ~enum_index();
+
+    ///Add include directories, semicolon separated list
+    void add_include_dirs(token dirs);
+
+    ///Add a file to scan (along with its includes)
+    void add_root(token path);
+
+    ///Find enum by type name used in given scope
+    /// @param type type name as written, possibly qualified
+    /// @param scope enclosing namespaces and classes of the place where type is used
+    /// @param ambiguous set to true if more than one candidate was found
+    const EnumDesc* resolve(token type, const dynarray<charstr>& scope, bool* ambiguous = 0);
+
+    uint files_scanned() const;
+    uint enums_found() const;
+
+    struct impl;
+
+private:
+    impl* _p;
+};
+
+
+////////////////////////////////////////////////////////////////////////////////
 struct Method
 {
     ///Argument descriptor
@@ -224,8 +315,9 @@ struct MethodIG
         charstr defval;
         charstr ifckwds;                //< ifc_out, ifc_inout and ifc_volatile string
         charstr doc;
+        charstr enumtype;               //< fully qualified enum type name if basetype is an enum
 
-        charstr callback_sig;           //< callback signature, e.g. "void(int, charstr)"
+        charstr callback_sig;          //< callback signature, e.g. "void(int, charstr)"
         local<MethodIG> callback;       //< function description if the argument is a callback
 
         bool bspecptr = false;          //< special type where pointer is not separated (e.g const char*)
@@ -271,6 +363,7 @@ struct MethodIG
                 m.member("defval", p.defval);
                 m.member("ifckwds", p.ifckwds);
                 m.member("doc", p.doc);
+                m.member("enum", p.enumtype);
                 m.member("const", p.bconst);
                 m.member("nested", p.bnested);
                 {
@@ -470,6 +563,8 @@ struct Interface
     dynarray<charstr> comments;
     dynarray<charstr> docs;
 
+    dynarray<EnumDesc> enums;               //< enums used in methods, events and callbacks of the interface
+
     bool bvirtual = false;
     bool bvirtualbase = false;
     bool bdefaultcapture = false;
@@ -575,6 +670,7 @@ struct Interface
             m.member("basepath", p.basepath);
             m.member("baseclassns", p.baseclassnss);
             m.member("fwds", p.fwds);
+            m.member("enums", p.enums);
             m.member("virtual", p.bvirtual);
             m.member("dataifc", p.bdataifc);
             m.member("default_creator", p.default_creator);
