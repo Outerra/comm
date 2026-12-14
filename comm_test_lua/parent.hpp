@@ -5,6 +5,7 @@
 
 //ifc{
 #include "compound.h"
+#include "test_vectors.h"
 #include "ifc/data_ifc.h"
 //}ifc
 
@@ -39,6 +40,15 @@ public: // interfaces only
     ifc_fn int return_some_value_parent_multiret_2(ifc_out int& out_arg1, ifc_out int& out_arg2);
     ifc_fn int enumerate_values(int count, const coid::callback<void(int, const coid::token&)>& fn);
     ifc_fn int accumulate_values(int count, const coid::callback<int(int acc, int v)>& fn);
+    ifc_fn float3 vec3_scale(const float3& v, float s) { return v * s; }
+    ifc_fn ::c::vec_holder vec_holder_move(const ::c::vec_holder& h, const float3& d) {
+        ::c::vec_holder r = h;
+        r.pos += d;
+        r.id++;
+        for (float3& p : r.path)
+            p += d;
+        return r;
+    }
 
 
     ifc_event void some_event_default() ifc_default_body(return;);

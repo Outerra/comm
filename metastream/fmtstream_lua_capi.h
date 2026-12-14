@@ -1,14 +1,31 @@
 #pragma once
 
+//the Lua runtime: ifc.luau.h when included before (Luau bindings), ifc.lua.h (LuaJIT) otherwise
+#ifndef COMM_INTERGEN_LUAU
 #include "../intergen/ifc.lua.h"
+#endif
 #include "fmtstream.h"
 #include "metastream.h"
 #include "../str.h"
 #include "../retcodes.h"
+#include "luau_vector_registry.h"
 
 COID_NAMESPACE_BEGIN
 
 #define LUASTREAMER_STRINGIFY_DEFINE_ARG(arg) #arg
+
+#ifdef COMM_INTERGEN_LUAU
+static_assert(sizeof(LUA_VECTOR_TYPE) == sizeof(float), "luau_vector_registry types expect float vector components");
+
+///@return Luau vector component index for a struct member name, -1 if not a component
+inline int luau_vector_component(const token& name) {
+    if (name.len() != 1)
+        return -1;
+    const char c = name[0];
+    const int i = c == 'w' ? 3 : c - 'x';
+    return i >= 0 && i < LUA_VECTOR_SIZE ? i : -1;
+}
+#endif
 
 class fmtstream_lua_capi : public fmtstream
 {
@@ -21,7 +38,9 @@ protected:
             read_struct_bit =   1 << 2,
             write_struct_bit =  1 << 3,
             read_key_val_bit =  1 << 4,
-            write_key_val_bit = 1 << 5
+            write_key_val_bit = 1 << 5,
+            read_vector_bit =   1 << 6,         //< registered struct read from a Luau vector
+            write_vector_bit =  1 << 7          //< registered struct written as a Luau vector
         };
 
         int _array_index;
@@ -35,6 +54,8 @@ protected:
                 bool _write_struct : 1;
                 bool _read_key_val : 1;
                 bool _write_key_val : 1;
+                bool _read_vector : 1;
+                bool _write_vector : 1;
             };
 
             uint8 _bits;
@@ -55,6 +76,12 @@ protected:
     bool _read_as_queue;
 
     dynarray32<stack_entry> _stack;
+
+#ifdef COMM_INTERGEN_LUAU
+    //components of the vector being written (vectors don't nest)
+    float _vec[4] = {};
+    int _vec_component = -1;
+#endif
 public:
     fmtstream_lua_capi()
         : _state(0)
@@ -127,12 +154,32 @@ public:
     ////////////////////////////////////////////////////////////////////////////////
     opcd write_key(const token& key, int kmember) override
     {
+#ifdef COMM_INTERGEN_LUAU
+        if (_stack.last() && _stack.last()->_write_vector) {
+            _vec_component = luau_vector_component(key);
+            return _vec_component < 0
+                ? ersSYNTAX_ERROR "vector struct member is not a vector component"
+                : ersNOERR;
+        }
+#endif
         lua_pushtoken(_state,key);
         return 0;
     }
 
     opcd read_key(charstr& key, int kmember, const token& expected_key) override
     {
+#ifdef COMM_INTERGEN_LUAU
+        if (_stack.last() && _stack.last()->_read_vector) {
+            const int c = luau_vector_component(expected_key);
+            if (c < 0)
+                return ersNO_MORE;  //not a component, member gets its default
+
+            lua_pushnumber(_state, lua_tovector(_state, -1)[c]);
+            new(_stack.add_uninit()) stack_entry(-1, stack_entry::operation_enum::read_key_val_bit);
+            key = expected_key;
+            return ersNOERR;
+        }
+#endif
         lua_pushtoken(_state, expected_key);
         lua_gettable(_state, -2);
 
@@ -181,9 +228,51 @@ public:
         }
         else if (t.type == type::T_STRUCTEND)
         {
-            DASSERT(_stack.last() && _stack.last()->_write_struct);
-            _stack.pop();
+#ifdef COMM_INTERGEN_LUAU
+            if (_stack.last() && _stack.last()->_write_vector) {
+                _stack.pop();
+#if LUA_VECTOR_SIZE == 4
+                lua_pushvector(_state, _vec[0], _vec[1], _vec[2], _vec[3]);
+#else
+                lua_pushvector(_state, _vec[0], _vec[1], _vec[2]);
+#endif
+            }
+            else
+#endif
+            {
+                DASSERT(_stack.last() && _stack.last()->_write_struct);
+                _stack.pop();
+            }
         }
+#ifdef COMM_INTERGEN_LUAU
+        else if (t.type == type::T_STRUCTBGN && p
+            && luau_vector_registry::get().is_vector(*static_cast<const token*>(p)))
+        {
+            //members are collected and the vector pushed at the struct end
+            DASSERT(!(_stack.last() && _stack.last()->_write_vector));
+            _vec[0] = _vec[1] = _vec[2] = _vec[3] = 0;
+            _vec_component = -1;
+            new (_stack.add_uninit())stack_entry(0, stack_entry::operation_enum::write_vector_bit);
+            return 0;
+        }
+        else if (_stack.last() && _stack.last()->_write_vector)
+        {
+            //vector component
+            float v;
+            if (t.type == type::T_FLOAT)
+                v = t.get_size() == 4 ? *(const float*)p : float(*(const double*)p);
+            else if (t.type == type::T_INT && t.get_size() == 4)
+                v = float(*(const int32*)p);
+            else if (t.type == type::T_UINT && t.get_size() == 4)
+                v = float(*(const uint32*)p);
+            else
+                return ersSYNTAX_ERROR "unsupported vector component type";
+
+            DASSERT(_vec_component >= 0);
+            _vec[_vec_component] = v;
+            return 0;
+        }
+#endif
         else if (t.type == type::T_STRUCTBGN)
         {
             lua_newtable(_state);
@@ -198,20 +287,20 @@ public:
             case type::T_INT:
                 switch (t.get_size())
                 {
-                case 1: lua_pushinteger(_state, lua_Integer(*(int8*)p)); break;
-                case 2: lua_pushinteger(_state, lua_Integer(*(int16*)p)); break;
-                case 4: lua_pushinteger(_state, lua_Integer(*(int32*)p)); break;
-                case 8: lua_pushinteger(_state, lua_Integer(*(int64*)p)); break;
+                case 1: lua_pushnumber(_state, lua_Number(*(int8*)p)); break;
+                case 2: lua_pushnumber(_state, lua_Number(*(int16*)p)); break;
+                case 4: lua_pushnumber(_state, lua_Number(*(int32*)p)); break;
+                case 8: lua_pushnumber(_state, lua_Number(*(int64*)p)); break;
                 }
                 break;
 
             case type::T_UINT:
                 switch (t.get_size())
                 {
-                case 1: lua_pushinteger(_state, lua_Integer(*(uint8*)p)); break;
-                case 2: lua_pushinteger(_state, lua_Integer(*(uint16*)p)); break;
-                case 4: lua_pushinteger(_state, lua_Integer(*(uint32*)p)); break;
-                case 8: lua_pushinteger(_state, lua_Integer(*(uint64*)p)); break;
+                case 1: lua_pushnumber(_state, lua_Number(*(uint8*)p)); break;
+                case 2: lua_pushnumber(_state, lua_Number(*(uint16*)p)); break;
+                case 4: lua_pushnumber(_state, lua_Number(*(uint32*)p)); break;
+                case 8: lua_pushnumber(_state, lua_Number(*(uint64*)p)); break;
                 }
                 break;
 
@@ -329,7 +418,7 @@ public:
         }
         else if (t.type == type::T_STRUCTEND)
         {
-            DASSERT(_stack.last()->_read_struct);
+            DASSERT(_stack.last()->_read_struct || _stack.last()->_read_vector);
             _stack.pop();
 
             if (_stack.last() && _stack.last()->_read_key_val) // this is only needed when reading string compound member of other compound
@@ -344,6 +433,13 @@ public:
             {
                 new (_stack.add_uninit()) stack_entry(-1, stack_entry::operation_enum::read_struct_bit);
             }
+#ifdef COMM_INTERGEN_LUAU
+            else if (lua_isvector(_state, -1) && p
+                && luau_vector_registry::get().is_vector(*static_cast<const token*>(p)))
+            {
+                new (_stack.add_uninit()) stack_entry(-1, stack_entry::operation_enum::read_vector_bit);
+            }
+#endif
             else
             {
                 e = ersSYNTAX_ERROR "expected object";
@@ -461,7 +557,7 @@ public:
                 int64 v;
 
                 if (lua_isnumber(_state, -1)) {
-                    v = lua_tointeger(_state, -1);
+                    v = static_cast<int64>(lua_tonumber(_state, -1));
                     opcd ec;
                     ec.set(uint(v));
                     *(opcd*)p = ec;
@@ -739,7 +835,7 @@ public:
             std::is_same<T, ulong>::value
             )
         {
-            lua_pushinteger(L, static_cast<lua_Integer>(val));
+            lua_pushnumber(L, static_cast<lua_Number>(val));     //lua_Integer is 32-bit in Luau
         }
         else if constexpr (
             std::is_same<T, float>::value ||
@@ -780,7 +876,7 @@ public:
             )
         {
             check_type_and_throw<T>(L);
-            val = static_cast<T>(lua_tointeger(L, -1));
+            val = static_cast<T>(static_cast<int64>(lua_tonumber(L, -1)));
         }
         else if constexpr (
             std::is_same<T, float>::value ||

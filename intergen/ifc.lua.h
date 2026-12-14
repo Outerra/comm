@@ -988,9 +988,63 @@ public:
         }
     }
 
+    ///Run a full GC cycle, not recommended for latency sensitive use (use gc_step)
     void collect_garbage()
     {
         lua_gc(_L, LUA_GCCOLLECT, 0);
+    }
+
+    ///Perform an incremental GC step, e.g. once per frame
+    /// @param kb amount of work in KB of allocation to collect, 0 for a single basic step
+    /// @return true if the step finished a GC cycle
+    bool gc_step(uint kb = 0)
+    {
+        //the step moves the GC threshold, which would restart a stopped collector
+        const bool stopped = !gc_is_running();
+        const bool finished = lua_gc(_L, LUA_GCSTEP, int(kb)) != 0;
+        if (stopped)
+            gc_stop();
+        return finished;
+    }
+
+    ///Set GC goal: allowed heap size relative to live data, in percent (default 200 = heap may grow to 2x)
+    /// @return previous value
+    /// @note LuaJIT GC pause
+    int gc_set_goal(int percent) {
+        return lua_gc(_L, LUA_GCSETPAUSE, percent);
+    }
+
+    ///Set GC step multiplier: pace of collection relative to allocation, in percent (default 200)
+    /// @return previous value
+    int gc_set_stepmul(int percent) {
+        return lua_gc(_L, LUA_GCSETSTEPMUL, percent);
+    }
+
+    ///Set amount of allocation in KB between GC assists
+    /// @return previous value
+    /// @note Luau only, no effect with LuaJIT (returns 0)
+    int gc_set_stepsize(int kb) {
+        return 0;
+    }
+
+    ///Stop automatic collection (explicit gc_step and collect_garbage still run)
+    void gc_stop() {
+        lua_gc(_L, LUA_GCSTOP, 0);
+    }
+
+    ///Restart automatic collection
+    void gc_restart() {
+        lua_gc(_L, LUA_GCRESTART, 0);
+    }
+
+    ///@return true if automatic collection is running (not stopped by gc_stop)
+    bool gc_is_running() {
+        return lua_gc(_L, LUA_GCISRUNNING, 0) != 0;
+    }
+
+    ///@return heap size in bytes
+    size_t gc_heap_bytes() {
+        return size_t(lua_gc(_L, LUA_GCCOUNT, 0)) * 1024 + size_t(lua_gc(_L, LUA_GCCOUNTB, 0));
     }
 
 private:

@@ -9,11 +9,22 @@
     <hppDependsOn
       Condition="'$(ConfigurationType)' != 'Makefile'">_SelectedFiles;$(hppDependsOn)</hppDependsOn>
   </PropertyGroup>
+  <!-- Lua backend of the generated script bindings: luajit (default) or luau.
+       Set IntergenLuaBackend globally (e.g. in a shared props, or as a global msbuild property or
+       environment variable) or in the project before this file is imported. Both backends generate
+       <file>.intergen.lua.cpp and ifc/lua/<interface>.h; the <file>.intergen.<backend>.stamp output
+       makes a backend switch regenerate them. Sources shared by projects must use the same backend. -->
+  <PropertyGroup>
+    <IntergenLuaBackend Condition="'$(IntergenLuaBackend)' == ''">luajit</IntergenLuaBackend>
+    <_IntergenLuaOption Condition="'$(IntergenLuaBackend)' == 'luau'">-luau </_IntergenLuaOption>
+    <_IntergenLuaTemplate>lua</_IntergenLuaTemplate>
+    <_IntergenLuaTemplate Condition="'$(IntergenLuaBackend)' == 'luau'">luau</_IntergenLuaTemplate>
+  </PropertyGroup>
   <ItemDefinitionGroup>
     <hpp>
-      <CommandLineTemplate>"$(MSBuildThisFileDirectory)..\bin\intergen.exe" [inputs] "$(MSBuildThisFileDirectory)\metagen"</CommandLineTemplate>
-      <Outputs>%(RootDir)%(Directory)%(Filename).inl;%(RootDir)%(Directory)%(Filename).intergen.cpp;%(RootDir)%(Directory)%(Filename).intergen.js.cpp;%(RootDir)%(Directory)%(Filename).intergen.lua.cpp</Outputs>
-      <AdditionalDependencies>$(MSBuildThisFileDirectory)\metagen\template.inl.mtg;$(MSBuildThisFileDirectory)\metagen\interface.h.mtg;$(MSBuildThisFileDirectory)\metagen\interface.js.h.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.cpp.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.js.cpp.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.lua.cpp.mtg</AdditionalDependencies>
+      <CommandLineTemplate>"$(MSBuildThisFileDirectory)..\bin\intergen.exe" $(_IntergenLuaOption)[AdditionalOptions] [inputs] "$(MSBuildThisFileDirectory)\metagen"</CommandLineTemplate>
+      <Outputs>%(RootDir)%(Directory)%(Filename).inl;%(RootDir)%(Directory)%(Filename).intergen.cpp;%(RootDir)%(Directory)%(Filename).intergen.js.cpp;%(RootDir)%(Directory)%(Filename).intergen.lua.cpp;%(RootDir)%(Directory)%(Filename).intergen.$(IntergenLuaBackend).stamp</Outputs>
+      <AdditionalDependencies>$(MSBuildThisFileDirectory)\metagen\template.inl.mtg;$(MSBuildThisFileDirectory)\metagen\interface.h.mtg;$(MSBuildThisFileDirectory)\metagen\interface.js.h.mtg;$(MSBuildThisFileDirectory)\metagen\interface.$(_IntergenLuaTemplate).h.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.cpp.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.js.cpp.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.$(_IntergenLuaTemplate).cpp.mtg</AdditionalDependencies>
     </hpp>
   </ItemDefinitionGroup>
 </Project>

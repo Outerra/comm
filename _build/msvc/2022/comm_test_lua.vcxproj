@@ -51,6 +51,13 @@
     <Keyword>Win32Proj</Keyword>
     <ProjectGuid>{83e68784-eafe-4c54-b153-b49620efdf8e}</ProjectGuid>
     <RootNamespace>commtestlua</RootNamespace>
+    <!-- runtime of the generated Lua bindings: luajit (default) or luau, can be switched globally
+         (msbuild /p:IntergenLuaBackend=luau or environment variable), see intergen.props -->
+    <IntergenLuaBackend Condition="'$(IntergenLuaBackend)' == ''">luajit</IntergenLuaBackend>
+    <_TestName>comm_test_lua</_TestName>
+    <_TestName Condition="'$(IntergenLuaBackend)' == 'luau'">comm_test_luau</_TestName>
+    <_TestLuaLib>luajit_static.lib</_TestLuaLib>
+    <_TestLuaLib Condition="'$(IntergenLuaBackend)' == 'luau'">luau_static.lib</_TestLuaLib>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
@@ -99,11 +106,13 @@
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <OutDir>$(ProjectDir)bin\$(Platform)\$(Configuration)\</OutDir>
-    <IntDir>$(ProjectDir)out\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
+    <IntDir>$(ProjectDir)out\$(_TestName)\$(Platform)\$(Configuration)\</IntDir>
+    <TargetName>$(_TestName)</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <OutDir>$(ProjectDir)bin\$(Platform)\$(Configuration)\</OutDir>
-    <IntDir>$(ProjectDir)out\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
+    <IntDir>$(ProjectDir)out\$(_TestName)\$(Platform)\$(Configuration)\</IntDir>
+    <TargetName>$(_TestName)</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
@@ -147,7 +156,7 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>luajit_static.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(_TestLuaLib);%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(ProjectDir)../../../ext/lib/$(Platform)/$(Configuration)/;$(ProjectDir)../../../ext/lib/$(Platform)/;$(ProjectDir)../../../../../lib/$(Platform)/$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
@@ -157,7 +166,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>SCRIPTDIRPATH="$(ProjectDir.Replace('\', '/'))../../../comm_test_lua";NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>LUA_BUILD_AS_LIB;SCRIPTDIRPATH="$(ProjectDir.Replace('\', '/'))../../../comm_test_lua";NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <AdditionalIncludeDirectories>$(ProjectDir)..\..\..\..\..\include;$(ProjectDir)..\..\..\..\..\..\include;$(ProjectDir)..\..\..\..\;$(ProjectDir)..\..\..\</AdditionalIncludeDirectories>
@@ -168,7 +177,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>luajit_static.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(_TestLuaLib);%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalLibraryDirectories>$(ProjectDir)../../../ext/lib/$(Platform)/$(Configuration)/;$(ProjectDir)../../../ext/lib/$(Platform)/;$(ProjectDir)../../../../../lib/$(Platform)/$(Configuration);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
@@ -176,4 +185,4 @@
   <ImportGroup Label="ExtensionTargets">
     <Import Project="..\..\..\intergen\intergen.targets" />
   </ImportGroup>
-</Project>
+</Project>

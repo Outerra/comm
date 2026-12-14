@@ -3,6 +3,7 @@
 #include "child.hpp"
 #include "compound.h"
 
+//LuaJIT or Luau bindings, by IntergenLuaBackend (Luau defines COMM_INTERGEN_LUAU)
 #include "ifc/lua/parent_class_ifc.h"
 #include "ifc/lua/child_class_ifc.h"
 
@@ -36,6 +37,7 @@ public:
     coid::token _test_name;
     coid::charstr _script_class_name;
     coid::charstr _script_binding_variable_name;
+    coid::charstr _backend;             //< "luajit" or "luau" to run the test only with that backend, empty for both
 
     bool _call_event_with_default_body = false;
     bool _should_throw = false;
@@ -137,6 +139,8 @@ public:
             m.member_optional("call_event_with_default_body", script._call_event_with_default_body, true);
 
             m.member_optional("should_throw", script._should_throw, false);
+
+            m.member_optional_nowritedef("backend", script._backend, coid::charstr());
 
             m.member_optional("is_retvoid", script._is_retvoid, false);
 
@@ -928,6 +932,75 @@ void test_template(lua_State* L, coid::token test_path, const test_script& test,
     factory_instance.reset();
 }
 
+///GC control of lua_state_wrap
+static bool test_gc_api(::lua::lua_state_wrap* ls, coid::charstr& err)
+{
+    lua_State* L = ls->get_raw_state();
+
+    //tuning setters return the previous value
+    const int goal = ls->gc_set_goal(150);
+    if (ls->gc_set_goal(goal) != 150) {
+        err = "gc_set_goal didn't return previous value";
+        return false;
+    }
+    const int stepmul = ls->gc_set_stepmul(300);
+    if (ls->gc_set_stepmul(stepmul) != 300) {
+        err = "gc_set_stepmul didn't return previous value";
+        return false;
+    }
+#ifdef COMM_INTERGEN_LUAU
+    const int stepsize = ls->gc_set_stepsize(4);
+    if (ls->gc_set_stepsize(stepsize) != 4) {
+        err = "gc_set_stepsize didn't return previous value";
+        return false;
+    }
+#endif
+
+    //explicit steps must not restart a stopped collector
+    ls->gc_stop();
+    if (ls->gc_is_running()) {
+        err = "gc_stop didn't stop the collector";
+        return false;
+    }
+    ls->gc_step(16);
+    if (ls->gc_is_running()) {
+        err = "gc_step restarted a stopped collector";
+        return false;
+    }
+
+    //create garbage, incremental steps have to reclaim it while stopped
+    lua_createtable(L, 0, 0);
+    for (int i = 1; i <= 20000; ++i) {
+        lua_createtable(L, 4, 0);
+        lua_rawseti(L, -2, i);
+    }
+    lua_pop(L, 1);
+
+    const size_t before = ls->gc_heap_bytes();
+
+    //finish the cycle in progress and run a full one
+    int cycles = 0;
+    for (int i = 0; i < 100000 && cycles < 2; ++i)
+        cycles += ls->gc_step(64) ? 1 : 0;
+
+    const size_t after = ls->gc_heap_bytes();
+    ls->gc_restart();
+
+    if (cycles < 2) {
+        err = "gc_step didn't finish a GC cycle";
+        return false;
+    }
+    if (!ls->gc_is_running()) {
+        err = "gc_restart didn't restart the collector";
+        return false;
+    }
+    if (after >= before / 2) {
+        err << "gc_step didn't reclaim garbage: " << before << " -> " << after << " bytes";
+        return false;
+    }
+    return true;
+}
+
 int main()
 {
     logger.create(new coid::stdoutlogger);
@@ -966,6 +1039,17 @@ int main()
         logger->terminate();
         logger.release();
         return -1;
+    }
+
+    //drop tests meant for the other backend
+#ifdef COMM_INTERGEN_LUAU
+    const coid::token backend = "luau";
+#else
+    const coid::token backend = "luajit";
+#endif
+    for (uints i = tests.size(); i-- > 0; ) {
+        if (tests[i]._backend && tests[i]._backend != backend)
+            tests.del(i);
     }
 
     static bool backward = true;
@@ -1084,7 +1168,23 @@ int main()
         }
     }
 
-    coidlog_none("Test passed : " << passed_count << " of " << tests.size());
+    {
+        coid::charstr err;
+        const bool passed = test_gc_api(lua_state, err);
+        all_passed &= passed;
+        passed_count += passed ? 1 : 0;
+
+        coidlog_none("Test name: gc_api");
+        if (passed) {
+            coidlog_none("Result: SUCCEEDED");
+        }
+        else {
+            coidlog_error("Result: FAILED");
+            coidlog_warning("Warning:Error message:" << err);
+        }
+    }
+
+    coidlog_none("Test passed : " << passed_count << " of " << (tests.size() + 1));
 
     if (all_passed)
     {

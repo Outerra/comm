@@ -377,6 +377,20 @@ Sometimes it’s not desirable to expose all interface creator methods to Javasc
 ```
 
 
+## Lua interface
+
+Lua bindings are generated for one of two runtimes, LuaJIT (default) or Luau (`intergen -luau`). Both write the same files, `<file>.intergen.lua.cpp` and `ifc/lua/<interface>.h`, so a project chooses the runtime globally or switches between the two without changing its file lists. The generated code includes `intergen/ifc.lua.h` (LuaJIT) or `intergen/ifc.luau.h` (Luau), which provide the same `::lua` API (`lua_state_wrap`, `script_handle`, ...); only one runtime can be used in a binary.
+
+In Visual Studio set the `IntergenLuaBackend` property to `luajit` or `luau`, in a shared props file, as a global msbuild property (`/p:IntergenLuaBackend=luau`) or environment variable, or in the project before `intergen.props` is imported, and link `luajit_static.lib` or `luau_static.lib`. intergen also writes an empty `<file>.intergen.luajit.stamp` or `<file>.intergen.luau.stamp`; it's an output of the build rule, so switching the backend regenerates the bindings. Headers shared by projects must use the same backend in all of them.
+
+Luau differences visible to scripts:
+
+- the libraries are read-only and the sandbox is Luau's (`luaL_sandbox`); `os` has only `clock`, `date`, `difftime` and `time`, `bit` is an alias of `bit32`
+- integers are doubles, `lua_Integer` is 32-bit
+- glm `float3` (and other types registered in `coid::luau_vector_registry`, `metastream/luau_vector_registry.h`) is streamed as the native `vector` type: immutable, compared by value, with component-wise arithmetic and the `vector` library; tables with `x`, `y`, `z` fields are accepted where a `float3` is expected
+- scripts are compiled to native code where supported (`INTERGEN_LUAU_NO_CODEGEN` disables it)
+
+
 ## Using Intergen with Visual Studio
 
 - Right click on the project -> build customizations, add intergen props file (comm/intergen/intergen.props) and enable it

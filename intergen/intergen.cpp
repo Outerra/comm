@@ -16,6 +16,12 @@
 
 stdoutstream out;
 
+///Generate Luau script bindings instead of LuaJIT ones (-luau switch)
+///Both backends write <file>.intergen.lua.cpp and ifc/lua/<interface>.h, a project uses one of them.
+///The empty <file>.intergen.luajit.stamp or <file>.intergen.luau.stamp tells which one the files
+/// were generated for: the build rule lists it as an output, so switching the backend regenerates them.
+static bool _luau = false;
+
 ////////////////////////////////////////////////////////////////////////////////
 ///
 struct File
@@ -223,9 +229,9 @@ bool generate_ifc(File& file, Class& cls, Interface& ifc, timet mtime, charstr& 
         if (generate(false, ifc, tdir, fdir + ifc.relpathjs, mtime) < 0)
             return false;
 
-        //iterface.lua.h
+        //iterface.lua.h or interface.luau.h
         tdir.resize(tlen);
-        tdir << "interface.lua.h.mtg";
+        tdir << (_luau ? "interface.luau.h.mtg" : "interface.lua.h.mtg");
 
         if (generate(false, ifc, tdir, fdir + ifc.relpathlua, mtime) < 0)
             return false;
@@ -327,14 +333,23 @@ void generate_ig(File& file, charstr& tdir, charstr& fdir)
 
     generate(nifc == 0, file, tdir, fdir, mtime);
 
-    //file.intergen.lua.cpp
+    //file.intergen.lua.cpp, from the LuaJIT or Luau template
     fdir.resize(flen);
     fdir << file.fname << ".intergen.lua.cpp";
 
     tdir.resize(tlen);
-    tdir << "file.intergen.lua.cpp.mtg";
+    tdir << (_luau ? "file.intergen.luau.cpp.mtg" : "file.intergen.lua.cpp.mtg");
 
     generate(nifc == 0, file, tdir, fdir, mtime);
+
+    //backend stamp: written now, so it's newer than the inputs
+    fdir.resize(flen);
+    fdir << file.fname << ".intergen." << (_luau ? "luajit" : "luau") << ".stamp";
+    directory::delete_file(fdir);
+
+    fdir.resize(flen);
+    fdir << file.fname << ".intergen." << (_luau ? "luau" : "luajit") << ".stamp";
+    bofstream(fdir).close();
 
     tdir.resize(tlen);
     fdir.resize(flen);
@@ -431,8 +446,29 @@ int main(int argc, char* argv[])
         return generate_index(path);
     }
 
+    //options, can be anywhere on the command line
+    {
+        int n = 1;
+        for (int i = 1; i < argc; ++i) {
+            token opt = argv[i];
+            if (opt.first_char() != '-') {
+                argv[n++] = argv[i];
+                continue;
+            }
+
+            if (opt == "-luau"_T)
+                _luau = true;
+            else {
+                out << "unknown option " << opt << '\n';
+                return -1;
+            }
+        }
+        argc = n;
+    }
+
     if (argc < 3) {
-        out << "usage: intergen <file>.hpp template-path\n";
+        out << "usage: intergen [-luau] <file>.hpp template-path\n"
+            "  -luau   generate Luau script bindings instead of LuaJIT ones (same file names)\n";
         return -1;
     }
 

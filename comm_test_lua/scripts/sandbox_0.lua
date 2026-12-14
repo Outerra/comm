@@ -2,11 +2,15 @@
 implements_as("a.b.parent_class_ifc", "parent_class_ifc");
 
 function parent_class_ifc:some_event_int()
-    local names = { "io", "os", "package", "debug", "ffi", "jit", "require", "module",
+    local names = { "io", "package", "debug", "ffi", "jit", "require", "module",
         "dofile", "loadfile", "load", "loadstring", "getfenv", "setfenv",
         "collectgarbage", "gcinfo", "newproxy" };
     for _, name in ipairs(names) do
         if _G[name] ~= nil then error("exposed: " .. name) end
+    end
+    -- LuaJIT has no os, Luau's os has only clock, date, difftime and time
+    if os ~= nil and (os.execute ~= nil or os.remove ~= nil or os.rename ~= nil or os.exit ~= nil or os.getenv ~= nil) then
+        error("exposed: os")
     end
     if string.dump ~= nil then error("exposed: string.dump") end
     if getmetatable("") ~= false then error("string metatable exposed") end
