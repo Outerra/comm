@@ -16,6 +16,10 @@
 
 stdoutstream out;
 
+///Generate Luau script bindings instead of LuaJIT ones (-luau switch)
+///Luau outputs: <file>.intergen.luau.cpp and ifc/luau/<interface>.h
+static bool _luau = false;
+
 ////////////////////////////////////////////////////////////////////////////////
 ///
 struct File
@@ -192,7 +196,7 @@ bool generate_ifc(File& file, Class& cls, Interface& ifc, timet mtime, charstr& 
     ifc.relpathjs << "js/" << ifc.name << ".h";
 
     ifc.relpathlua = reldir;
-    ifc.relpathlua << "lua/" << ifc.name << ".h";
+    ifc.relpathlua << (_luau ? "luau/" : "lua/") << ifc.name << ".h";
 
     ifc.basepath = ifc.relpath;
     ifc.hdrfile = ifc.basepath.cut_right_back('/', token::cut_trait_keep_sep_with_source_default_full());
@@ -223,9 +227,9 @@ bool generate_ifc(File& file, Class& cls, Interface& ifc, timet mtime, charstr& 
         if (generate(false, ifc, tdir, fdir + ifc.relpathjs, mtime) < 0)
             return false;
 
-        //iterface.lua.h
+        //iterface.lua.h or interface.luau.h
         tdir.resize(tlen);
-        tdir << "interface.lua.h.mtg";
+        tdir << (_luau ? "interface.luau.h.mtg" : "interface.lua.h.mtg");
 
         if (generate(false, ifc, tdir, fdir + ifc.relpathlua, mtime) < 0)
             return false;
@@ -327,12 +331,12 @@ void generate_ig(File& file, charstr& tdir, charstr& fdir)
 
     generate(nifc == 0, file, tdir, fdir, mtime);
 
-    //file.intergen.lua.cpp
+    //file.intergen.lua.cpp or file.intergen.luau.cpp
     fdir.resize(flen);
-    fdir << file.fname << ".intergen.lua.cpp";
+    fdir << file.fname << (_luau ? ".intergen.luau.cpp" : ".intergen.lua.cpp");
 
     tdir.resize(tlen);
-    tdir << "file.intergen.lua.cpp.mtg";
+    tdir << (_luau ? "file.intergen.luau.cpp.mtg" : "file.intergen.lua.cpp.mtg");
 
     generate(nifc == 0, file, tdir, fdir, mtime);
 
@@ -431,8 +435,22 @@ int main(int argc, char* argv[])
         return generate_index(path);
     }
 
+    //options
+    while (argc >= 2 && argv[1][0] == '-') {
+        token opt = argv[1];
+        if (opt == "-luau"_T)
+            _luau = true;
+        else {
+            out << "unknown option " << opt << '\n';
+            return -1;
+        }
+        --argc;
+        ++argv;
+    }
+
     if (argc < 3) {
-        out << "usage: intergen <file>.hpp template-path\n";
+        out << "usage: intergen [-luau] <file>.hpp template-path\n"
+            "  -luau   generate Luau script bindings instead of LuaJIT ones\n";
         return -1;
     }
 

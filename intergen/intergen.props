@@ -9,11 +9,20 @@
     <hppDependsOn
       Condition="'$(ConfigurationType)' != 'Makefile'">_SelectedFiles;$(hppDependsOn)</hppDependsOn>
   </PropertyGroup>
+  <!-- Lua backend of the generated script bindings: luajit (default) or luau.
+       Set IntergenLuaBackend in the project before this file is imported.
+       luau generates <file>.intergen.luau.cpp and ifc/luau/<interface>.h instead of the .lua ones. -->
+  <PropertyGroup>
+    <IntergenLuaBackend Condition="'$(IntergenLuaBackend)' == ''">luajit</IntergenLuaBackend>
+    <_IntergenLuaOption Condition="'$(IntergenLuaBackend)' == 'luau'">-luau </_IntergenLuaOption>
+    <_IntergenLuaSuffix>lua</_IntergenLuaSuffix>
+    <_IntergenLuaSuffix Condition="'$(IntergenLuaBackend)' == 'luau'">luau</_IntergenLuaSuffix>
+  </PropertyGroup>
   <ItemDefinitionGroup>
     <hpp>
-      <CommandLineTemplate>"$(MSBuildThisFileDirectory)..\bin\intergen.exe" [inputs] "$(MSBuildThisFileDirectory)\metagen"</CommandLineTemplate>
-      <Outputs>%(RootDir)%(Directory)%(Filename).inl;%(RootDir)%(Directory)%(Filename).intergen.cpp;%(RootDir)%(Directory)%(Filename).intergen.js.cpp;%(RootDir)%(Directory)%(Filename).intergen.lua.cpp</Outputs>
-      <AdditionalDependencies>$(MSBuildThisFileDirectory)\metagen\template.inl.mtg;$(MSBuildThisFileDirectory)\metagen\interface.h.mtg;$(MSBuildThisFileDirectory)\metagen\interface.js.h.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.cpp.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.js.cpp.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.lua.cpp.mtg</AdditionalDependencies>
+      <CommandLineTemplate>"$(MSBuildThisFileDirectory)..\bin\intergen.exe" $(_IntergenLuaOption)[inputs] "$(MSBuildThisFileDirectory)\metagen"</CommandLineTemplate>
+      <Outputs>%(RootDir)%(Directory)%(Filename).inl;%(RootDir)%(Directory)%(Filename).intergen.cpp;%(RootDir)%(Directory)%(Filename).intergen.js.cpp;%(RootDir)%(Directory)%(Filename).intergen.$(_IntergenLuaSuffix).cpp</Outputs>
+      <AdditionalDependencies>$(MSBuildThisFileDirectory)\metagen\template.inl.mtg;$(MSBuildThisFileDirectory)\metagen\interface.h.mtg;$(MSBuildThisFileDirectory)\metagen\interface.js.h.mtg;$(MSBuildThisFileDirectory)\metagen\interface.$(_IntergenLuaSuffix).h.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.cpp.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.js.cpp.mtg;$(MSBuildThisFileDirectory)\metagen\file.intergen.$(_IntergenLuaSuffix).cpp.mtg</AdditionalDependencies>
     </hpp>
   </ItemDefinitionGroup>
 </Project>

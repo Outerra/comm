@@ -1,6 +1,9 @@
 #pragma once
 
+//the Lua runtime: ifc.luau.h when included before (Luau bindings), ifc.lua.h (LuaJIT) otherwise
+#ifndef COMM_INTERGEN_LUAU
 #include "../intergen/ifc.lua.h"
+#endif
 #include "fmtstream.h"
 #include "metastream.h"
 #include "../str.h"
@@ -198,20 +201,20 @@ public:
             case type::T_INT:
                 switch (t.get_size())
                 {
-                case 1: lua_pushinteger(_state, lua_Integer(*(int8*)p)); break;
-                case 2: lua_pushinteger(_state, lua_Integer(*(int16*)p)); break;
-                case 4: lua_pushinteger(_state, lua_Integer(*(int32*)p)); break;
-                case 8: lua_pushinteger(_state, lua_Integer(*(int64*)p)); break;
+                case 1: lua_pushnumber(_state, lua_Number(*(int8*)p)); break;
+                case 2: lua_pushnumber(_state, lua_Number(*(int16*)p)); break;
+                case 4: lua_pushnumber(_state, lua_Number(*(int32*)p)); break;
+                case 8: lua_pushnumber(_state, lua_Number(*(int64*)p)); break;
                 }
                 break;
 
             case type::T_UINT:
                 switch (t.get_size())
                 {
-                case 1: lua_pushinteger(_state, lua_Integer(*(uint8*)p)); break;
-                case 2: lua_pushinteger(_state, lua_Integer(*(uint16*)p)); break;
-                case 4: lua_pushinteger(_state, lua_Integer(*(uint32*)p)); break;
-                case 8: lua_pushinteger(_state, lua_Integer(*(uint64*)p)); break;
+                case 1: lua_pushnumber(_state, lua_Number(*(uint8*)p)); break;
+                case 2: lua_pushnumber(_state, lua_Number(*(uint16*)p)); break;
+                case 4: lua_pushnumber(_state, lua_Number(*(uint32*)p)); break;
+                case 8: lua_pushnumber(_state, lua_Number(*(uint64*)p)); break;
                 }
                 break;
 
@@ -461,7 +464,7 @@ public:
                 int64 v;
 
                 if (lua_isnumber(_state, -1)) {
-                    v = lua_tointeger(_state, -1);
+                    v = static_cast<int64>(lua_tonumber(_state, -1));
                     opcd ec;
                     ec.set(uint(v));
                     *(opcd*)p = ec;
@@ -739,7 +742,7 @@ public:
             std::is_same<T, ulong>::value
             )
         {
-            lua_pushinteger(L, static_cast<lua_Integer>(val));
+            lua_pushnumber(L, static_cast<lua_Number>(val));     //lua_Integer is 32-bit in Luau
         }
         else if constexpr (
             std::is_same<T, float>::value ||
@@ -780,7 +783,7 @@ public:
             )
         {
             check_type_and_throw<T>(L);
-            val = static_cast<T>(lua_tointeger(L, -1));
+            val = static_cast<T>(static_cast<int64>(lua_tonumber(L, -1)));
         }
         else if constexpr (
             std::is_same<T, float>::value ||
