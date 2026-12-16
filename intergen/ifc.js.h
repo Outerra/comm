@@ -454,6 +454,9 @@ public:
         gobj->Set(ctx, v8::symbol("$include", iso), v8::FunctionTemplate::New(iso, &include)->GetFunction(ctx).ToLocalChecked()) V8_CHECK;
         gobj->Set(ctx, v8::symbol("$query_interface", iso), v8::FunctionTemplate::New(iso, &query_interface)->GetFunction(ctx).ToLocalChecked()) V8_CHECK;
         gobj->Set(ctx, v8::symbol("$log", iso), v8::FunctionTemplate::New(iso, &console_log)->GetFunction(ctx).ToLocalChecked()) V8_CHECK;
+
+        //registered JS types (vectors etc.)
+        coid::v8_type_registry::get().init_context(ctx);
     }
 
 private:

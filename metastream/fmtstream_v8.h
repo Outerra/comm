@@ -744,6 +744,77 @@ protected:
 };
 
 ////////////////////////////////////////////////////////////////////////////////
+///Process-wide registry of JS representations of C++ struct types.
+/// A struct type registered here is streamed to V8 into an object made by its
+/// factory (an instance of a FunctionTemplate, say, so that it gets the type's
+/// prototype) instead of a plain object; metastream then sets its members.
+/// Context initializers prepare new contexts for the registered types (install
+/// constructors, prototype methods): code that creates a context calls
+/// init_context() on it.
+/// @note register at startup, before any streaming: lookups don't lock
+class v8_type_registry
+{
+public:
+    ///Makes an empty JS object for a struct type, in the context
+    typedef v8::Local<v8::Object> (*object_factory)(v8::Isolate* iso, v8::Local<v8::Context> ctx);
+    ///Prepares a new context
+    typedef void (*context_initializer)(v8::Local<v8::Context> ctx);
+
+    static v8_type_registry& get() {
+        return PROCWIDE_SINGLETON(v8_type_registry);
+    }
+
+    ///Register a factory for a struct type
+    /// @param type_name metastream's type name of the struct: typeid(T).name()
+    void register_struct(const token& type_name, object_factory factory) {
+        for (entry& e : _structs)
+            if (e.name == type_name) {
+                e.factory = factory;
+                return;
+            }
+        entry* e = _structs.add();
+        e->name = type_name;
+        e->factory = factory;
+    }
+
+    template <class T>
+    void register_struct(object_factory factory) {
+        register_struct(token(typeid(T).name()), factory);
+    }
+
+    ///Factory for a struct type, null if not registered
+    object_factory find_struct(const token& type_name) const {
+        for (const entry& e : _structs)
+            if (e.name == type_name)
+                return e.factory;
+        return nullptr;
+    }
+
+    ///Register a context initializer (once, a repeated registration is ignored)
+    void register_context_initializer(context_initializer fn) {
+        for (context_initializer f : _initializers)
+            if (f == fn)
+                return;
+        *_initializers.add() = fn;
+    }
+
+    ///Run the context initializers on a new context
+    void init_context(v8::Local<v8::Context> ctx) const {
+        for (context_initializer f : _initializers)
+            f(ctx);
+    }
+
+private:
+    struct entry {
+        charstr name;
+        object_factory factory = nullptr;
+    };
+
+    dynarray<entry> _structs;
+    dynarray<context_initializer> _initializers;
+};
+
+////////////////////////////////////////////////////////////////////////////////
 class fmtstream_v8 : public fmtstream
 {
 protected:
@@ -897,7 +968,17 @@ public:
         else if (t.type == type::T_STRUCTBGN)
         {
             _top = _stack.push();
-            _top->object = v8::new_object<v8::Object>();
+
+            //registered struct types get their JS representation, others a plain object
+            v8_type_registry::object_factory factory = p
+                ? v8_type_registry::get().find_struct(*static_cast<const token*>(p))
+                : nullptr;
+            if (factory) {
+                v8::Isolate* iso = v8::Isolate::GetCurrent();
+                _top->object = factory(iso, iso->GetCurrentContext());
+            }
+            else
+                _top->object = v8::new_object<v8::Object>();
         }
         else
         {
