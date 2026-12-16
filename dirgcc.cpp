@@ -117,6 +117,17 @@ bool directory::is_entry_regular() const
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+bool directory::is_entry_link() const
+{
+    if (_dtype != DT_UNKNOWN)
+        return _dtype == DT_LNK;
+
+    // the file system doesn't give the type in the listing
+    xstat st;
+    return lstat64(_curpath.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+}
+
+////////////////////////////////////////////////////////////////////////////////
 bool directory::is_directory(ushort mode)
 {
     return S_ISDIR(mode);
@@ -145,6 +156,17 @@ bool directory::is_valid_file(zstring arg)
 
     xstat st;
     return xstat64(no_trail_sep(arg), &st) == 0 && is_regular(st.st_mode);
+}
+
+////////////////////////////////////////////////////////////////////////////////
+bool directory::is_link(const token& path)
+{
+    charstr buf(STACK_STRING(path.len() + 1));
+    buf = path;
+    treat_trailing_separator(buf, 0);
+
+    xstat st;
+    return lstat64(buf.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -251,6 +273,7 @@ const directory::xstat* directory::next()
     {
         _curpath.resize(_baselen);
         _curpath << dire->d_name;
+        _dtype = dire->d_type;
         if (stat64(_curpath.c_str(), &_st) == 0)
             return &_st;
     }

@@ -688,7 +688,7 @@ coid::charstr directory::create_compact_path(const coid::token& path, char to_se
 
 ////////////////////////////////////////////////////////////////////////////////
 bool directory::list_file_paths(const token& path, const token& extension, recursion_mode mode,
-    const coid::function<void(const charstr&, list_entry)>& fn)
+    const coid::function<void(const charstr&, list_entry)>& fn, bool report_links)
 {
     directory dir;
 
@@ -718,7 +718,10 @@ bool directory::list_file_paths(const token& path, const token& extension, recur
         }
         else if (dir.is_entry_subdirectory())
         {
-            if (mode == recursion_mode::immediate_files_and_dirs || mode == recursion_mode::immediate_dirs_only) {
+            if (report_links && dir.is_entry_link()) {
+                fn(dir.get_last_full_path(), list_entry::dir_link);
+            }
+            else if (mode == recursion_mode::immediate_files_and_dirs || mode == recursion_mode::immediate_dirs_only) {
                 fn(dir.get_last_full_path(), list_entry::dir_enter);
             }
             else if (mode != recursion_mode::immediate_files)
@@ -726,7 +729,7 @@ bool directory::list_file_paths(const token& path, const token& extension, recur
                 if (mode == recursion_mode::recursive_dirs_enter || mode == recursion_mode::recursive_dirs_enter_exit)
                     fn(dir.get_last_full_path(), list_entry::dir_enter);
 
-                directory::list_file_paths(dir.get_last_full_path(), extension, mode, fn);
+                directory::list_file_paths(dir.get_last_full_path(), extension, mode, fn, report_links);
 
                 if (mode == recursion_mode::recursive_dirs_exit || mode == recursion_mode::recursive_dirs_enter_exit)
                     fn(dir.get_last_full_path(), list_entry::dir_exit);
