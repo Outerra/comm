@@ -48,6 +48,7 @@
 
 #define COMM_INTERGEN_LUAU 1
 
+#include "ifc.h"
 #include "../token.h"
 #include "../dir.h"
 #include "../log.h"

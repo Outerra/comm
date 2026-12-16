@@ -1,7 +1,7 @@
 #pragma once
 
 //glm vector types used by parent_class_ifc methods: Luau vectors with comm_test_luau
-// (registered by ot/glm/glm_meta.h), tables with LuaJIT
+// (registered by ot/glm/glm_meta_luau.h), tables with LuaJIT
 
 #include <ot/glm/glm_meta.h>
 #include <comm/dynarray.h>
