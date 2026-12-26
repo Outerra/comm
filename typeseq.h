@@ -94,7 +94,9 @@ private:
     /// module's own; constant-initialized (constinit - no initializer runs, no initialization order)
     template <class T>
     struct id_holder {
-        inline static constinit std::atomic<const entry*> cached_entry{nullptr};
+        //explicit alignment: MSVC records it only when std::atomic is already instantiated, that is for all but the first
+        //type a unit queries, and the units then differ for LTCG (C4744)
+        alignas(std::atomic<const entry*>) inline static constinit std::atomic<const entry*> cached_entry{nullptr};
     };
 
 public:
