@@ -337,8 +337,8 @@ struct as_type
 
     friend metastream& operator || (metastream& m, as_type& p) {
         return m.compound_type(p, [&]() {
-            m.member("aaa", p.aaa, dynarray<something>(), false);
-            m.member("bbb", p.bbb, dynarray<something>(), false);
+            m.member("aaa", p.aaa, dynarray<something>());
+            m.member("bbb", p.bbb, dynarray<something>());
         });
     }
 };
