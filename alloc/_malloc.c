@@ -5508,6 +5508,15 @@ int dlmallopt(int param_number, int value) {
   return change_mparam(param_number, value);
 }
 
+//<COID: the layout dlmalloc_heap_usable_size in _malloc.h relies on
+typedef char check_heap_usable_size_layout[
+  DLMALLOC_HEAD_FLAGS == FLAG_BITS &&
+  DLMALLOC_HEAD_KIND == (CINUSE_BIT | FLAG4_BIT) &&
+  DLMALLOC_HEAD_KIND_HEAP == CINUSE_BIT &&
+  DLMALLOC_HEAP_OVERHEAD == CHUNK_OVERHEAD &&
+  offsetof(struct malloc_chunk, head) + sizeof(size_t) == TWO_SIZE_T_SIZES ? 1 : -1];
+//COID>
+
 size_t dlmalloc_usable_size(const void* mem) {
   if (mem != 0) {
     mchunkptr p = mem2chunk(mem);

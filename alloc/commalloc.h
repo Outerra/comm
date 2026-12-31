@@ -313,7 +313,7 @@ struct comm_array_allocator
             if (nalloc < 2 * n)
                 nalloc = 2 * n;
 
-            np = realloc(p, nalloc, elemsize, tracking, m);
+            np = realloc_grow(p, nalloc, elemsize, tracking, m);
         }
 
         set_count(np, nto);
@@ -324,7 +324,9 @@ struct comm_array_allocator
     static uints size(const void* p) {
         if (!p)
             return 0;
-        uints size = dlmalloc_usable_size((const uints*)p - 1);
+        uints size = dlmalloc_heap_usable_size((const uints*)p - 1);
+        if (!size)
+            size = dlmalloc_usable_size((const uints*)p - 1);
         return size ? size - sizeof(uints) : 0;
     }
 
@@ -358,6 +360,18 @@ struct comm_array_allocator
             *((uints*)p - 1) = n;
 
         return n;
+    }
+
+private:
+
+    ///Realloc for add, out of line to keep the code of adding without a realloc short enough to be inlined
+#ifdef SYSTYPE_MSVC
+    __declspec(noinline)
+#else
+    __attribute__((noinline))
+#endif
+    static void* realloc_grow(const void* p, uints n, uints elemsize, const coid::type_info* tracking, mspace m) {
+        return realloc(p, n, elemsize, tracking, m);
     }
 };
 

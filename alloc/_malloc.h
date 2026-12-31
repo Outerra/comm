@@ -627,6 +627,28 @@ void mspace_inspect_all(mspace msp,
                         void* arg);
 #endif  /* MSPACES */
 
+//<COID:
+/*
+  dlmalloc_usable_size(mem) without a call, for the common case: an ordinary block of the heap.
+  Returns 0 for the others (null, mmapped, virtual and stack blocks), dlmalloc_usable_size knows their size.
+  Reads the chunk's head in front of the block, _malloc.c checks that the values match its layout.
+*/
+#define DLMALLOC_HEAD_FLAGS         ((size_t)7)     /* all bits of the head that aren't the size */
+#define DLMALLOC_HEAD_KIND          ((size_t)6)     /* in use + virtual or stack memory */
+#define DLMALLOC_HEAD_KIND_HEAP     ((size_t)2)     /* in use, neither virtual nor stack memory */
+#define DLMALLOC_HEAP_OVERHEAD      (2 * sizeof(size_t))
+
+static __inline size_t dlmalloc_heap_usable_size(const void* mem) {
+  size_t head;
+  if (mem == 0)
+    return 0;
+  head = ((const size_t*)mem)[-1];
+  return (head & DLMALLOC_HEAD_KIND) == DLMALLOC_HEAD_KIND_HEAP
+    ? (head & ~DLMALLOC_HEAD_FLAGS) - DLMALLOC_HEAP_OVERHEAD
+    : 0;
+}
+//COID>
+
 #ifdef __cplusplus
 };  /* end of extern "C" */
 #endif

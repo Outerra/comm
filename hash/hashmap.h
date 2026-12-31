@@ -127,9 +127,13 @@ public:
 
     const VAL* insert_key_value(const key_type& k, VAL&& v)
     {
-        std::pair<KEY, VAL> val(k, v);
-        typename _HT::Node** n = this->__insert_unique(std::forward<value_type>(val));
-        return n ? &(*n)->_val.second : 0;
+        //v is left alone if the key is already there
+        typename _HT::Node** n = this->_insert_unique_slot(k);
+        if (!n)
+            return 0;
+        (*n)->_val.first = static_cast<KEY>(k); //< first, k can point into v
+        (*n)->_val.second = std::move(v);
+        return &(*n)->_val.second;
     }
 
 
@@ -280,15 +284,16 @@ public:
 
     const VAL* insert_key_value(const key_type& k, VAL&& v)
     {
-        std::pair<KEY, VAL> val(k, v);
-        typename _HT::Node** n = this->__insert_equal(std::forward<VAL>(val));
-        return n ? &(*n)->_val.second : 0;
+        typename _HT::Node** n = this->_insert_equal_slot(k);
+        (*n)->_val.first = static_cast<KEY>(k); //< first, k can point into v
+        (*n)->_val.second = std::move(v);
+        return &(*n)->_val.second;
     }
 
 
     VAL* find_value(const key_type& k) const
     {
-        typename _HT::Node* v = find_node(k);
+        typename _HT::Node* v = this->find_node(k);
         return v ? &v->_val.second : 0;
     }
 

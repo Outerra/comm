@@ -590,7 +590,7 @@ public:
         if (nitems == n)  return _ptr;
         if (nitems < n) {
             if coid_constexpr_if (!std::is_trivially_destructible<T>::value)
-                for (uints i = n - 1; i > nitems; --i)  _ptr[i].~T();
+                for (uints i = nitems; i < n; ++i)  _ptr[i].~T();
             _set_count(nitems);
             return _ptr;
         }
@@ -621,8 +621,8 @@ public:
 
         if (nitems == n)  return _ptr;
         if (nitems < n) {
-            for (uints i = n - 1; i > nitems; --i)
-                _ptr[i].~T();
+            if coid_constexpr_if (!std::is_trivially_destructible<T>::value)
+                for (uints i = nitems; i < n; ++i)  _ptr[i].~T();
             _set_count(nitems);
             return _ptr;
         }

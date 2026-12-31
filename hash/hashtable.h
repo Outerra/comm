@@ -556,6 +556,8 @@ public:
         std::swap(a._GETKEYFUNC, b._GETKEYFUNC);
         std::swap(a._table, b._table);
         std::swap(a._nelem, b._nelem);
+        std::swap(a._shift, b._shift);
+        std::swap(a._ALLOC, b._ALLOC);
     }
 
     iterator begin()
