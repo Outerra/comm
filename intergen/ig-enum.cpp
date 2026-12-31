@@ -11,62 +11,46 @@
 
 #include "ig.h"
 
-#include <string>
-#include <string_view>
-#include <vector>
-#include <unordered_map>
-#include <unordered_set>
-#include <optional>
-#include <filesystem>
-#include <memory>
-#include <cstdio>
-#include <cctype>
+#include "../dir.h"
+#include "../local.h"
+#include "../hash/hashmap.h"
+#include "../hash/hashset.h"
 
-namespace fs = std::filesystem;
+#include <cctype>
 
 namespace {
 
-using sv = std::string_view;
-
-static token to_token(sv s) { return token(s.data(), s.size()); }
-static std::string to_std_name(const charstr& s) { return std::string(s.ptr(), s.len()); }
-
 static bool is_ident_char(char c) {
-    return std::isalnum((unsigned char)c) || c == '_' || (unsigned char)c >= 0x80;
+    return ::isalnum((unsigned char)c) || c == '_' || (unsigned char)c >= 0x80;
 }
 
-static bool ends_with(sv s, sv e) {
-    return s.size() >= e.size() && s.substr(s.size() - e.size()) == e;
+///Append name to a qualified name
+static charstr& append_qualified(charstr& q, const token& name) {
+    if (q)
+        q << "::"_T;
+    return q << name;
 }
 
-static std::string join(const std::vector<std::string>& parts, size_t n, sv sep = "::") {
-    std::string r;
-    for (size_t i = 0; i < n && i < parts.size(); ++i) {
-        if (parts[i].empty())
-            continue;
-        if (!r.empty())
-            r += sep;
-        r += parts[i];
-    }
+///Join the first n scope names
+static charstr join(const dynarray<charstr>& parts, uints n) {
+    charstr r;
+    for (uints i = 0; i < n && i < parts.size(); ++i)
+        if (parts[i])
+            append_qualified(r, parts[i]);
     return r;
 }
 
-static void split_qualified(sv s, std::vector<std::string>& out) {
-    while (!s.empty()) {
-        size_t p = s.find("::");
-        sv part = s.substr(0, p);
-        if (!part.empty())
-            out.emplace_back(part);
-        if (p == sv::npos)
-            break;
-        s.remove_prefix(p + 2);
+static void split_qualified(token s, dynarray<charstr>& out) {
+    while (s) {
+        token part = s.cut_left("::"_T, false);
+        if (part)
+            *out.add() = part;
     }
 }
 
-static sv trim(sv s) {
-    while (!s.empty() && std::isspace((unsigned char)s.front())) s.remove_prefix(1);
-    while (!s.empty() && std::isspace((unsigned char)s.back())) s.remove_suffix(1);
-    return s;
+static token trim(token s) {
+    static constexpr token spaces = " \t\r\n\f\v"_T;
+    return s.skip_ingroup(spaces).trim_ingroup(spaces);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -75,18 +59,18 @@ struct tok_t
     enum kind_t : uint8 { END, IDENT, NUM, STR, CHR, PUNCT };
 
     kind_t kind = END;
-    sv text;
+    token text;
     int line = 0;
 
-    bool is(char c) const { return kind == PUNCT && text.size() == 1 && text[0] == c; }
-    bool is(sv s) const { return kind == PUNCT && text == s; }
-    bool ident(sv s) const { return kind == IDENT && text == s; }
+    bool is(char c) const { return kind == PUNCT && text == c; }
+    bool is(const token& s) const { return kind == PUNCT && text == s; }
+    bool ident(const token& s) const { return kind == IDENT && text == s; }
     bool end() const { return kind == END; }
 };
 
 struct include_ref
 {
-    std::string name;
+    charstr name;
     bool angle = false;
 };
 
@@ -100,20 +84,20 @@ public:
     tok_t next();
 
     ///Take doc comments (///, //!, /** */, /*! */) collected before the last token
-    std::string take_doc() { std::string d; d.swap(_doc); return d; }
-    void drop_doc() { _doc.clear(); }
+    charstr take_doc() { charstr d; d.swap(_doc); return d; }
+    void drop_doc() { _doc.reset(); }
 
     ///Take a trailing comment (//< or any comment on the same line) following a token on given line
-    std::string take_trailing(int line) {
-        std::string r;
+    charstr take_trailing(int line) {
+        charstr r;
         if (_trail_line == line)
             r.swap(_trail);
-        _trail.clear();
+        _trail.reset();
         _trail_line = -1;
         return r;
     }
 
-    std::vector<include_ref> includes;
+    dynarray<include_ref> includes;
     int ppcond = 0;                     //< number of preprocessor conditionals seen
 
 private:
@@ -123,7 +107,7 @@ private:
     void quoted(char q);
     void raw_string();
 
-    bool starts_with(sv s) const { return sv(_p, _e - _p).substr(0, s.size()) == s; }
+    bool starts_with(const token& s) const { return token(_p, _e).begins_with(s); }
 
     ///At /*ifc{ or /*ifc-dispatch{, skip the opening line (with an optional interface name)
     bool ifc_block_open() {
@@ -135,11 +119,10 @@ private:
 
     ///At }ifc*/ or }ifc-dispatch*/, skip it
     bool ifc_block_close() {
-        static const char* const ends[] = {"}ifc*/", "}ifc-dispatch*/"};
-        for (const char* end : ends) {
-            sv s(end);
-            if (starts_with(s)) {
-                _p += s.size();
+        static const token ends[] = {"}ifc*/"_T, "}ifc-dispatch*/"_T};
+        for (const token& end : ends) {
+            if (starts_with(end)) {
+                _p += end.len();
                 return true;
             }
         }
@@ -151,8 +134,8 @@ private:
     int _line = 1;
     int _last_line = 0;                 //< line of the last returned token
     bool _bol = true;                   //< only whitespace since the beginning of line
-    std::string _doc;
-    std::string _trail;
+    charstr _doc;
+    charstr _trail;
     int _trail_line = -1;
     int _ifc_open = 0;                  //< inside /*ifc{ block
 };
@@ -213,42 +196,35 @@ void scanner::skip_space()
 ////////////////////////////////////////////////////////////////////////////////
 void scanner::comment(const char* b, const char* e, bool block, int line)
 {
-    sv t(b, e - b);
+    token t(b, e);
     bool doc = false, trail = false;
 
     if (!block) {
         //text after //
-        if (!t.empty() && t[0] == '!')
-            doc = true, t.remove_prefix(1);
-        else if (t.size() >= 1 && t[0] == '/' && !(t.size() >= 2 && t[1] == '/'))
-            doc = true, t.remove_prefix(1);
+        if (t.first_char() == '!')
+            doc = true, t.shift_start(1);
+        else if (t.first_char() == '/' && t.nth_char(1) != '/')
+            doc = true, t.shift_start(1);
     }
     else {
         //text after /*
-        if (!t.empty() && (t[0] == '*' || t[0] == '!'))
-            doc = true, t.remove_prefix(1);
+        if (t.first_char() == '*' || t.first_char() == '!')
+            doc = true, t.shift_start(1);
     }
 
-    if (!t.empty() && t[0] == '<') {
+    if (t.first_char() == '<') {
         trail = true;
-        t.remove_prefix(1);
+        t.shift_start(1);
     }
 
     //clean up: strip leading * on block comment lines, trailing *
-    std::string txt;
+    charstr txt;
     if (block) {
-        while (!t.empty()) {
-            size_t nl = t.find('\n');
-            sv l = trim(t.substr(0, nl));
-            while (!l.empty() && l.front() == '*') l.remove_prefix(1);
-            while (!l.empty() && l.back() == '*') l.remove_suffix(1);
-            l = trim(l);
-            if (!l.empty()) {
-                if (!txt.empty()) txt += '\n';
-                txt += l;
-            }
-            if (nl == sv::npos) break;
-            t.remove_prefix(nl + 1);
+        while (t) {
+            token l = trim(t.cut_left('\n'));
+            l = trim(l.skip_char('*').trim_char('*'));
+            if (l)
+                txt.sepline() << l;
         }
     }
     else
@@ -259,10 +235,8 @@ void scanner::comment(const char* b, const char* e, bool block, int line)
         _trail = std::move(txt);
         _trail_line = _last_line;
     }
-    else if (doc && !txt.empty()) {
-        if (!_doc.empty())
-            _doc += '\n';
-        _doc += txt;
+    else if (doc && txt) {
+        _doc.sepline() << txt;
     }
 }
 
@@ -274,9 +248,9 @@ void scanner::directive()
 
     const char* b = _p;
     while (_p < _e && is_ident_char(*_p)) ++_p;
-    sv word(b, _p - b);
+    token word(b, _p);
 
-    if (word == "include" || word == "include_next" || word == "import") {
+    if (word == "include"_T || word == "include_next"_T || word == "import"_T) {
         while (_p < _e && (*_p == ' ' || *_p == '\t')) ++_p;
         if (_p < _e && (*_p == '"' || *_p == '<')) {
             char close = *_p == '"' ? '"' : '>';
@@ -284,11 +258,11 @@ void scanner::directive()
             const char* nb = ++_p;
             while (_p < _e && *_p != close && *_p != '\n') ++_p;
             if (_p < _e && *_p == close)
-                includes.push_back(include_ref{std::string(nb, _p - nb), angle});
+                includes.push_back(include_ref{token(nb, _p), angle});
         }
     }
-    else if (word == "if" || word == "ifdef" || word == "ifndef" || word == "elif" || word == "else"
-        || word == "endif" || word == "elifdef" || word == "elifndef") {
+    else if (word == "if"_T || word == "ifdef"_T || word == "ifndef"_T || word == "elif"_T || word == "else"_T
+        || word == "endif"_T || word == "elifdef"_T || word == "elifndef"_T) {
         ++ppcond;
     }
 
@@ -341,14 +315,12 @@ void scanner::raw_string()
     while (_p < _e && *_p != '(' && *_p != '\n' && _p - d < 16) ++_p;
     if (_p >= _e || *_p != '(')
         return;
-    std::string term = ")";
-    term.append(d, _p - d);
-    term += '"';
+    charstr term = ")";
+    term << token(d, _p) << '"';
     ++_p;
 
-    sv rest(_p, _e - _p);
-    size_t f = rest.find(term);
-    const char* end = f == sv::npos ? _e : _p + f + term.size();
+    const char* f = token(_p, _e).contains(token(term));
+    const char* end = f ? f + term.len() : _e;
     for (const char* x = _p; x < end; ++x)
         if (*x == '\n') ++_line;
     _p = end;
@@ -371,31 +343,31 @@ tok_t scanner::next()
     const char* b = _p;
     char c = *_p;
 
-    if (std::isalpha((unsigned char)c) || c == '_' || (unsigned char)c >= 0x80) {
+    if (::isalpha((unsigned char)c) || c == '_' || (unsigned char)c >= 0x80) {
         while (_p < _e && is_ident_char(*_p)) ++_p;
-        sv id(b, _p - b);
+        token id(b, _p);
         t.kind = tok_t::IDENT;
 
         if (_p < _e && (*_p == '"' || *_p == '\'')) {
-            bool raw = id == "R" || id == "LR" || id == "uR" || id == "UR" || id == "u8R";
+            bool raw = id == "R"_T || id == "LR"_T || id == "uR"_T || id == "UR"_T || id == "u8R"_T;
             if (raw && *_p == '"') {
                 raw_string();
                 t.kind = tok_t::STR;
             }
-            else if (id == "L" || id == "u" || id == "U" || id == "u8") {
+            else if (id == "L"_T || id == "u"_T || id == "U"_T || id == "u8"_T) {
                 t.kind = *_p == '"' ? tok_t::STR : tok_t::CHR;
                 quoted(*_p);
             }
         }
     }
-    else if (std::isdigit((unsigned char)c) || (c == '.' && _p + 1 < _e && std::isdigit((unsigned char)_p[1]))) {
+    else if (::isdigit((unsigned char)c) || (c == '.' && _p + 1 < _e && ::isdigit((unsigned char)_p[1]))) {
         bool hex = c == '0' && _p + 1 < _e && (_p[1] == 'x' || _p[1] == 'X');
         ++_p;
         while (_p < _e) {
             char d = *_p;
             if (is_ident_char(d) || d == '.')
                 ++_p;
-            else if (d == '\'' && _p + 1 < _e && std::isalnum((unsigned char)_p[1]))
+            else if (d == '\'' && _p + 1 < _e && ::isalnum((unsigned char)_p[1]))
                 ++_p;   //digit separator
             else if ((d == '+' || d == '-') && (hex
                 ? (_p[-1] == 'p' || _p[-1] == 'P')
@@ -415,13 +387,13 @@ tok_t scanner::next()
         t.kind = tok_t::CHR;
     }
     else {
-        static const char* const multi[] = {"...", "::", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "->", "##"};
-        sv rest(_p, _e - _p);
-        size_t len = 1;
-        for (const char* m : multi) {
-            sv ms = m;
-            if (rest.substr(0, ms.size()) == ms) {
-                len = ms.size();
+        static const token multi[] = {
+            "..."_T, "::"_T, "<<"_T, ">>"_T, "<="_T, ">="_T, "=="_T, "!="_T, "&&"_T, "||"_T, "->"_T, "##"_T
+        };
+        uint len = 1;
+        for (const token& m : multi) {
+            if (starts_with(m)) {
+                len = m.len();
                 break;
             }
         }
@@ -429,7 +401,7 @@ tok_t scanner::next()
         t.kind = tok_t::PUNCT;
     }
 
-    t.text = sv(b, _p - b);
+    t.text = token(b, _p);
     _last_line = t.line;
     return t;
 }
@@ -437,16 +409,16 @@ tok_t scanner::next()
 ////////////////////////////////////////////////////////////////////////////////
 struct alias_rec
 {
-    std::string qname;
-    std::vector<std::string> scope;
-    std::string target;
+    charstr qname;
+    dynarray<charstr> scope;
+    charstr target;
 };
 
 ///metastream operator|| for an enum type that streams it as a string (enum_class_type)
 struct stream_op_rec
 {
-    std::vector<std::string> scope;
-    std::string type;
+    dynarray<charstr> scope;
+    charstr type;
 };
 
 } //namespace
@@ -455,40 +427,41 @@ struct stream_op_rec
 ////////////////////////////////////////////////////////////////////////////////
 struct enum_index::impl
 {
-    std::vector<std::string> incdirs;
-    std::vector<std::string> roots;
+    dynarray<charstr> incdirs;
+    dynarray<charstr> roots;
     bool scanned = false;
 
-    std::unordered_set<std::string> visited;
-    std::unordered_map<std::string, std::string> include_cache;
+    hash_set<charstr> visited;
+    hash_map<charstr, charstr> include_cache;
 
-    std::vector<std::unique_ptr<EnumDesc>> enums;
-    std::unordered_map<std::string, size_t> by_qname;
-    std::vector<alias_rec> aliases;
-    std::unordered_map<std::string, size_t> alias_by_qname;
-    std::vector<stream_op_rec> stream_ops;
+    dynarray<local<EnumDesc>> enums;
+    hash_map<charstr, uints> by_qname;
+    dynarray<alias_rec> aliases;
+    hash_map<charstr, uints> alias_by_qname;
+    dynarray<stream_op_rec> stream_ops;
 
     uint nfiles = 0;
 
     void scan_all();
-    void scan_file(const std::string& path, int depth);
-    std::string find_include(const include_ref& inc, const fs::path& from_dir);
+    void scan_file(const token& path, int depth);
+    charstr find_include(const include_ref& inc, const token& from_dir);
 
-    void add_enum(std::unique_ptr<EnumDesc>&& e) {
-        std::string q(e->nsname.ptr(), e->nsname.len());
-        by_qname.emplace(q, enums.size());     //first one wins
+    void add_enum(local<EnumDesc>&& e) {
+        by_qname.insert_key_value(e->nsname, enums.size());     //first one wins
         enums.push_back(std::move(e));
     }
 
     void add_alias(alias_rec&& a) {
-        alias_by_qname.emplace(a.qname, aliases.size());
+        alias_by_qname.insert_key_value(a.qname, aliases.size());
         aliases.push_back(std::move(a));
     }
 
-    const EnumDesc* find_qualified(const std::string& q, int depth);
-    const EnumDesc* resolve(sv type, const std::vector<std::string>& scope, bool* ambiguous, int depth);
+    const EnumDesc* find_qualified(const charstr& q, int depth);
+    const EnumDesc* resolve(const token& type, const dynarray<charstr>& scope, bool* ambiguous, int depth);
 
-    std::optional<int64> lookup_constant(sv name, const EnumDesc* cur) const;
+    ///Find value of an enumerator
+    /// @return false if not found
+    bool lookup_constant(const token& name, const EnumDesc* cur, int64& value) const;
 };
 
 
@@ -499,28 +472,30 @@ namespace {
 class evaluator
 {
 public:
-    using lookup_fn = std::optional<int64> (*)(void* ctx, sv name);
+    using lookup_fn = bool (*)(void* ctx, const token& name, int64& value);
 
-    evaluator(const std::vector<tok_t>& toks, lookup_fn fn, void* ctx)
+    evaluator(const dynarray<tok_t>& toks, lookup_fn fn, void* ctx)
         : _t(toks), _lookup(fn), _ctx(ctx)
     {}
 
-    std::optional<int64> eval() {
-        if (_t.empty())
-            return std::nullopt;
+    /// @return false if the expression couldn't be evaluated
+    bool eval(int64& value) {
+        if (_t.size() == 0)
+            return false;
         int64 v = ternary();
         if (!_ok || _i != _t.size())
-            return std::nullopt;
-        return v;
+            return false;
+        value = v;
+        return true;
     }
 
     bool uses_or = false;
     bool uses_shift = false;
 
 private:
-    const tok_t* peek(size_t o = 0) const { return _i + o < _t.size() ? &_t[_i + o] : nullptr; }
+    const tok_t* peek(uints o = 0) const { return _i + o < _t.size() ? &_t[_i + o] : nullptr; }
 
-    bool accept(sv s) {
+    bool accept(const token& s) {
         const tok_t* p = peek();
         if (p && p->kind == tok_t::PUNCT && p->text == s) {
             ++_i;
@@ -531,17 +506,17 @@ private:
 
     int64 fail() { _ok = false; _i = _t.size(); return 0; }
 
-    static int prec(sv op) {
-        if (op == "||") return 1;
-        if (op == "&&") return 2;
-        if (op == "|") return 3;
-        if (op == "^") return 4;
-        if (op == "&") return 5;
-        if (op == "==" || op == "!=") return 6;
-        if (op == "<" || op == ">" || op == "<=" || op == ">=") return 7;
-        if (op == "<<" || op == ">>") return 8;
-        if (op == "+" || op == "-") return 9;
-        if (op == "*" || op == "/" || op == "%") return 10;
+    static int prec(const token& op) {
+        if (op == "||"_T) return 1;
+        if (op == "&&"_T) return 2;
+        if (op == "|"_T) return 3;
+        if (op == "^"_T) return 4;
+        if (op == "&"_T) return 5;
+        if (op == "=="_T || op == "!="_T) return 6;
+        if (op == "<"_T || op == ">"_T || op == "<="_T || op == ">="_T) return 7;
+        if (op == "<<"_T || op == ">>"_T) return 8;
+        if (op == "+"_T || op == "-"_T) return 9;
+        if (op == "*"_T || op == "/"_T || op == "%"_T) return 10;
         return -1;
     }
 
@@ -566,36 +541,36 @@ private:
             int pr = prec(p->text);
             if (pr < 0 || pr < minp)
                 break;
-            sv op = p->text;
+            token op = p->text;
             ++_i;
             int64 r = binary(pr + 1);
             if (!_ok)
                 break;
 
-            if (op == "|") { l |= r; uses_or = true; }
-            else if (op == "||") l = l || r;
-            else if (op == "&&") l = l && r;
-            else if (op == "^") l ^= r;
-            else if (op == "&") l &= r;
-            else if (op == "==") l = l == r;
-            else if (op == "!=") l = l != r;
-            else if (op == "<") l = l < r;
-            else if (op == ">") l = l > r;
-            else if (op == "<=") l = l <= r;
-            else if (op == ">=") l = l >= r;
-            else if (op == "<<" || op == ">>") {
+            if (op == "|"_T) { l |= r; uses_or = true; }
+            else if (op == "||"_T) l = l || r;
+            else if (op == "&&"_T) l = l && r;
+            else if (op == "^"_T) l ^= r;
+            else if (op == "&"_T) l &= r;
+            else if (op == "=="_T) l = l == r;
+            else if (op == "!="_T) l = l != r;
+            else if (op == "<"_T) l = l < r;
+            else if (op == ">"_T) l = l > r;
+            else if (op == "<="_T) l = l <= r;
+            else if (op == ">="_T) l = l >= r;
+            else if (op == "<<"_T || op == ">>"_T) {
                 if (r < 0 || r >= 64)
                     return fail();
                 uses_shift = true;
-                l = op == "<<" ? int64(uint64(l) << r) : (l >> r);
+                l = op == "<<"_T ? int64(uint64(l) << r) : (l >> r);
             }
-            else if (op == "+") l += r;
-            else if (op == "-") l -= r;
-            else if (op == "*") l *= r;
-            else if (op == "/" || op == "%") {
+            else if (op == "+"_T) l += r;
+            else if (op == "-"_T) l -= r;
+            else if (op == "*"_T) l *= r;
+            else if (op == "/"_T || op == "%"_T) {
                 if (r == 0)
                     return fail();
-                l = op == "/" ? l / r : l % r;
+                l = op == "/"_T ? l / r : l % r;
             }
         }
         return l;
@@ -610,8 +585,8 @@ private:
     }
 
     //qualified name at current position: [::] ident (:: ident)*
-    bool qualified_name(std::string& name) {
-        name.clear();
+    bool qualified_name(charstr& name) {
+        name.reset();
         accept("::");
         const tok_t* p = peek();
         if (!p || p->kind != tok_t::IDENT)
@@ -661,13 +636,14 @@ private:
 
         if (p->is('(')) {
             //possible C-style cast (type)expr
-            size_t save = _i;
+            uints save = _i;
             ++_i;
-            std::string name;
+            charstr name;
+            int64 value;
             if (qualified_name(name)) {
                 while (accept("*") || accept("&")) {}
                 if (peek() && peek()->is(')') && starts_operand(peek(1))
-                    && !_lookup(_ctx, name))
+                    && !_lookup(_ctx, name, value))
                 {
                     ++_i;
                     return unary();
@@ -681,10 +657,10 @@ private:
         }
 
         if (p->kind == tok_t::IDENT || p->is("::")) {
-            if (p->text == "true") { ++_i; return 1; }
-            if (p->text == "false") { ++_i; return 0; }
+            if (p->text == "true"_T) { ++_i; return 1; }
+            if (p->text == "false"_T) { ++_i; return 0; }
 
-            if (p->text == "static_cast" || p->text == "reinterpret_cast" || p->text == "const_cast") {
+            if (p->text == "static_cast"_T || p->text == "reinterpret_cast"_T || p->text == "const_cast"_T) {
                 ++_i;
                 if (!accept("<"))
                     return fail();
@@ -697,10 +673,10 @@ private:
                 return v;
             }
 
-            if (p->text == "sizeof" || p->text == "alignof" || p->text == "offsetof" || p->text == "decltype")
+            if (p->text == "sizeof"_T || p->text == "alignof"_T || p->text == "offsetof"_T || p->text == "decltype"_T)
                 return fail();
 
-            std::string name;
+            charstr name;
             if (!qualified_name(name))
                 return fail();
 
@@ -715,33 +691,33 @@ private:
                 return v;
             }
 
-            std::optional<int64> v = _lookup(_ctx, name);
-            if (!v)
+            int64 v;
+            if (!_lookup(_ctx, name, v))
                 return fail();
-            return *v;
+            return v;
         }
 
         return fail();
     }
 
-    int64 number(sv s) {
-        std::string digits;
+    int64 number(const token& s) {
+        charstr digits;
         for (char c : s)
             if (c != '\'')
                 digits += c;
 
         int base = 10;
-        size_t i = 0;
-        if (digits.size() > 1 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X'))
+        uints i = 0;
+        if (digits.len() > 1 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X'))
             base = 16, i = 2;
-        else if (digits.size() > 1 && digits[0] == '0' && (digits[1] == 'b' || digits[1] == 'B'))
+        else if (digits.len() > 1 && digits[0] == '0' && (digits[1] == 'b' || digits[1] == 'B'))
             base = 2, i = 2;
-        else if (digits.size() > 1 && digits[0] == '0')
+        else if (digits.len() > 1 && digits[0] == '0')
             base = 8, i = 1;
 
         uint64 v = 0;
         bool any = false;
-        for (; i < digits.size(); ++i) {
+        for (; i < digits.len(); ++i) {
             char c = digits[i];
             int d;
             if (c >= '0' && c <= '9') d = c - '0';
@@ -757,8 +733,8 @@ private:
             any = true;     //0
 
         //only integer suffixes allowed
-        for (; i < digits.size(); ++i) {
-            char c = (char)std::tolower((unsigned char)digits[i]);
+        for (; i < digits.len(); ++i) {
+            char c = (char)::tolower((unsigned char)digits[i]);
             if (c != 'u' && c != 'l' && c != 'z')
                 return fail();
         }
@@ -768,14 +744,14 @@ private:
         return int64(v);
     }
 
-    int64 character(sv s) {
-        size_t q = s.find('\'');
-        if (q == sv::npos || s.size() < q + 3)
+    int64 character(const token& s) {
+        const char* q = s.contains('\'');
+        if (!q || s.ptre() - q < 3)
             return fail();
-        sv body = s.substr(q + 1, s.size() - q - 2);
-        if (body.size() == 1)
+        token body(q + 1, s.ptre() - 1);
+        if (body.len() == 1)
             return (unsigned char)body[0];
-        if (body.size() >= 2 && body[0] == '\\') {
+        if (body.len() >= 2 && body[0] == '\\') {
             switch (body[1]) {
             case 'n': return '\n';
             case 'r': return '\r';
@@ -786,9 +762,9 @@ private:
             case '"': return '"';
             case 'x': {
                 int64 v = 0;
-                for (size_t i = 2; i < body.size(); ++i) {
+                for (uints i = 2; i < body.len(); ++i) {
                     char c = body[i];
-                    int d = std::isdigit((unsigned char)c) ? c - '0'
+                    int d = ::isdigit((unsigned char)c) ? c - '0'
                         : (c >= 'a' && c <= 'f') ? c - 'a' + 10
                         : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
                     if (d < 0) return fail();
@@ -801,8 +777,8 @@ private:
         return fail();
     }
 
-    const std::vector<tok_t>& _t;
-    size_t _i = 0;
+    const dynarray<tok_t>& _t;
+    uints _i = 0;
     bool _ok = true;
     lookup_fn _lookup;
     void* _ctx;
@@ -814,7 +790,7 @@ private:
 class parser
 {
 public:
-    parser(scanner& sc, enum_index::impl& idx, const std::string& file)
+    parser(scanner& sc, enum_index::impl& idx, const charstr& file)
         : _sc(sc), _idx(idx), _file(file)
     {}
 
@@ -823,7 +799,7 @@ public:
 private:
     struct scope_t {
         enum kind_t { NS, CLASS, BLOCK, LOCAL } kind;
-        std::string name;
+        charstr name;
     };
 
     const tok_t& next() {
@@ -845,8 +821,8 @@ private:
         return false;
     }
 
-    std::vector<std::string> scope_names() const {
-        std::vector<std::string> r;
+    dynarray<charstr> scope_names() const {
+        dynarray<charstr> r;
         for (const scope_t& s : _scopes)
             if (s.kind == scope_t::NS || s.kind == scope_t::CLASS)
                 split_qualified(s.name, r);
@@ -865,13 +841,13 @@ private:
     void parse_enum(bool is_typedef);
     void parse_operator();
 
-    static std::optional<int64> lookup(void* ctx, sv name);
+    static bool lookup(void* ctx, const token& name, int64& value);
 
     scanner& _sc;
     enum_index::impl& _idx;
-    const std::string& _file;
+    const charstr& _file;
 
-    std::vector<scope_t> _scopes;
+    dynarray<scope_t> _scopes;
     tok_t _cur, _prev;
     bool _pushed = false;
 
@@ -888,27 +864,26 @@ void parser::run()
             break;
 
         if (t.kind == tok_t::IDENT) {
-            if (t.text == "namespace") parse_namespace();
-            else if (t.text == "enum") parse_enum(false);
-            else if (t.text == "typedef") parse_typedef();
-            else if (t.text == "using") parse_using();
-            else if (t.text == "template") {
+            if (t.text == "namespace"_T) parse_namespace();
+            else if (t.text == "enum"_T) parse_enum(false);
+            else if (t.text == "typedef"_T) parse_typedef();
+            else if (t.text == "using"_T) parse_using();
+            else if (t.text == "template"_T) {
                 if (next().is('<'))
                     skip_angle();
                 else
                     push_back();
             }
-            else if (t.text == "class" || t.text == "struct" || t.text == "union")
+            else if (t.text == "class"_T || t.text == "struct"_T || t.text == "union"_T)
                 parse_class_head();
-            else if (t.text == "operator")
+            else if (t.text == "operator"_T)
                 parse_operator();
         }
         else if (t.is('{')) {
             open_block();
         }
         else if (t.is('}')) {
-            if (!_scopes.empty())
-                _scopes.pop_back();
+            _scopes.pop_back();
         }
 
         if (_cur.is(';') || _cur.is('{') || _cur.is('}'))
@@ -926,7 +901,7 @@ void parser::open_block()
         || p.ident("const") || p.ident("noexcept") || p.ident("override") || p.ident("final")
         || p.ident("mutable") || p.ident("try") || p.ident("else") || p.ident("do");
 
-    _scopes.push_back(scope_t{local ? scope_t::LOCAL : scope_t::BLOCK, std::string()});
+    _scopes.push_back(scope_t{local ? scope_t::LOCAL : scope_t::BLOCK, charstr()});
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -977,12 +952,12 @@ void parser::skip_to_semicolon()
 ////////////////////////////////////////////////////////////////////////////////
 void parser::parse_namespace()
 {
-    std::string name;
+    charstr name;
 
     for (;;) {
         const tok_t& t = next();
         if (t.kind == tok_t::IDENT) {
-            if (t.text != "inline")
+            if (t.text != "inline"_T)
                 name += t.text;
         }
         else if (t.is("::"))
@@ -1016,7 +991,7 @@ void parser::parse_using()
         return;
     }
 
-    std::string name(t.text);
+    charstr name = t.text;
     if (!next().is('=')) {
         push_back();
         skip_to_semicolon();
@@ -1024,7 +999,7 @@ void parser::parse_using()
     }
 
     //using name = target;
-    std::string target;
+    charstr target;
     bool fn = false;
     for (;;) {
         const tok_t& x = next();
@@ -1035,15 +1010,15 @@ void parser::parse_using()
             break;
         }
         if (x.is('(')) fn = true;
-        if (!target.empty() && x.kind == tok_t::IDENT && std::isalnum((unsigned char)target.back()))
+        if (target && x.kind == tok_t::IDENT && ::isalnum((unsigned char)target.last_char()))
             target += ' ';
         target += x.text;
     }
 
-    if (!fn && !in_local() && !target.empty()) {
-        std::vector<std::string> sc = scope_names();
-        std::string q = join(sc, sc.size());
-        q = q.empty() ? name : q + "::" + name;
+    if (!fn && !in_local() && target) {
+        dynarray<charstr> sc = scope_names();
+        charstr q = join(sc, sc.size());
+        append_qualified(q, name);
         _idx.add_alias(alias_rec{q, std::move(sc), std::move(target)});
     }
 }
@@ -1064,7 +1039,7 @@ void parser::parse_typedef()
     push_back();
 
     //typedef target name;
-    std::vector<sv> toks;
+    dynarray<token> toks;
     bool fn = false;
     for (;;) {
         const tok_t& x = next();
@@ -1081,39 +1056,39 @@ void parser::parse_typedef()
     if (fn || in_local() || toks.size() < 2)
         return;
 
-    std::string target;
-    for (size_t i = 0; i + 1 < toks.size(); ++i) {
-        if (!target.empty() && is_ident_char(toks[i][0]) && is_ident_char(target.back()))
+    charstr target;
+    for (uints i = 0; i + 1 < toks.size(); ++i) {
+        if (target && is_ident_char(toks[i].first_char()) && is_ident_char(target.last_char()))
             target += ' ';
         target += toks[i];
     }
 
-    std::vector<std::string> sc = scope_names();
-    std::string q = join(sc, sc.size());
-    q = q.empty() ? std::string(toks.back()) : q + "::" + std::string(toks.back());
+    dynarray<charstr> sc = scope_names();
+    charstr q = join(sc, sc.size());
+    append_qualified(q, *toks.last());
     _idx.add_alias(alias_rec{q, std::move(sc), std::move(target)});
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 void parser::parse_class_head()
 {
-    std::string name;
+    charstr name;
 
     for (;;) {
         const tok_t& t = next();
 
         if (t.kind == tok_t::IDENT) {
-            if (t.text == "alignas" || t.text == "__declspec" || t.text == "__attribute__") {
+            if (t.text == "alignas"_T || t.text == "__declspec"_T || t.text == "__attribute__"_T) {
                 if (next().is('('))
                     skip_balanced('(', ')');
                 else
                     push_back();
                 continue;
             }
-            if (t.text == "final")
+            if (t.text == "final"_T)
                 continue;
-            if (!ends_with(name, "::"))
-                name.clear();       //macros preceding the name
+            if (!name.ends_with("::"_T))
+                name.reset();       //macros preceding the name
             name += t.text;
         }
         else if (t.is("::"))
@@ -1162,7 +1137,8 @@ void parser::parse_operator()
         return;
     }
 
-    std::vector<std::vector<sv>> params(1);
+    dynarray<dynarray<token>> params;
+    params.add();
     int depth = 1;
     for (;;) {
         const tok_t& t = next();
@@ -1172,31 +1148,31 @@ void parser::parse_operator()
             if (--depth == 0) break;
         }
         else if (t.is(',') && depth == 1) {
-            params.emplace_back();
+            params.add();
             continue;
         }
-        params.back().push_back(t.text);
+        params.last()->push_back(t.text);
     }
 
     if (params.size() != 2)
         return;
 
     //type of the second parameter: strip const, &, and the parameter name
-    std::vector<sv>& p = params[1];
-    if (!p.empty() && p.back() != "&" && p.back() != "&&")
+    dynarray<token>& p = params[1];
+    if (p.size() > 0 && *p.last() != "&"_T && *p.last() != "&&"_T)
         p.pop_back();
-    std::string type;
-    for (sv s : p) {
-        if (s == "const" || s == "&" || s == "&&" || s == "volatile")
+    charstr type;
+    for (const token& s : p) {
+        if (s == "const"_T || s == "&"_T || s == "&&"_T || s == "volatile"_T)
             continue;
         type += s;
     }
-    if (type.empty())
+    if (!type)
         return;
 
     //look for enum_class_type in the body
     const tok_t* t = &next();
-    while (t->kind == tok_t::IDENT && (t->text == "const" || t->text == "noexcept"))
+    while (t->kind == tok_t::IDENT && (t->text == "const"_T || t->text == "noexcept"_T))
         t = &next();
     if (!t->is('{')) {
         push_back();
@@ -1219,16 +1195,16 @@ void parser::parse_operator()
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-std::optional<int64> parser::lookup(void* ctx, sv name)
+bool parser::lookup(void* ctx, const token& name, int64& value)
 {
     parser* p = static_cast<parser*>(ctx);
-    return p->_idx.lookup_constant(name, p->_cur_enum);
+    return p->_idx.lookup_constant(name, p->_cur_enum, value);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 void parser::parse_enum(bool is_typedef)
 {
-    std::string doc = _sc.take_doc();
+    charstr doc = _sc.take_doc();
     int line = _cur.line;
 
     bool scoped = false;
@@ -1238,13 +1214,13 @@ void parser::parse_enum(bool is_typedef)
         t = &next();
     }
 
-    std::string name;
+    charstr name;
     for (;; t = &next()) {
         if (t->is('['))
             skip_balanced('[', ']');
         else if (t->kind == tok_t::IDENT) {
-            if (!ends_with(name, "::"))
-                name.clear();       //macros preceding the name
+            if (!name.ends_with("::"_T))
+                name.reset();       //macros preceding the name
             name += t->text;
         }
         else if (t->is("::"))
@@ -1253,10 +1229,10 @@ void parser::parse_enum(bool is_typedef)
             break;
     }
 
-    std::string underlying;
+    charstr underlying;
     if (t->is(':')) {
         for (t = &next(); !t->end() && !t->is('{') && !t->is(';'); t = &next()) {
-            if (!underlying.empty() && t->kind == tok_t::IDENT && is_ident_char(underlying.back()))
+            if (underlying && t->kind == tok_t::IDENT && is_ident_char(underlying.last_char()))
                 underlying += ' ';
             underlying += t->text;
         }
@@ -1270,8 +1246,8 @@ void parser::parse_enum(bool is_typedef)
     }
 
     //body
-    auto e = std::make_unique<EnumDesc>();
-    _cur_enum = e.get();
+    local<EnumDesc> e = new EnumDesc;
+    _cur_enum = e.ptr();
     int ppc0 = _sc.ppcond;
 
     int64 cur = -1;
@@ -1282,9 +1258,9 @@ void parser::parse_enum(bool is_typedef)
     EnumValue* prev = 0;
 
     auto attach_trailing = [&](int l) {
-        std::string tr = _sc.take_trailing(l);
-        if (prev && !tr.empty() && prev->doc.is_empty())
-            prev->doc = to_token(tr);
+        charstr tr = _sc.take_trailing(l);
+        if (prev && tr && !prev->doc)
+            prev->doc = std::move(tr);
     };
 
     for (;;)
@@ -1298,10 +1274,8 @@ void parser::parse_enum(bool is_typedef)
             continue;
 
         EnumValue* v = e->values.add();
-        v->name = to_token(t->text);
-        std::string vdoc = _sc.take_doc();
-        if (!vdoc.empty())
-            v->doc = to_token(vdoc);
+        v->name = t->text;
+        v->doc = _sc.take_doc();
         prev = v;
         prev_line = t->line;
 
@@ -1313,7 +1287,7 @@ void parser::parse_enum(bool is_typedef)
 
         bool has_or = false;
         if (t->is('=')) {
-            std::vector<tok_t> expr;
+            dynarray<tok_t> expr;
             int depth = 0;
             for (t = &next(); !t->end(); t = &next()) {
                 if (depth == 0 && (t->is(',') || t->is('}')))
@@ -1325,10 +1299,7 @@ void parser::parse_enum(bool is_typedef)
             }
 
             evaluator ev(expr, &parser::lookup, this);
-            std::optional<int64> r = ev.eval();
-            curvalid = r.has_value();
-            if (curvalid)
-                cur = *r;
+            curvalid = ev.eval(cur);
             has_or = ev.uses_or;
             used_shift |= ev.uses_shift;
         }
@@ -1370,12 +1341,12 @@ void parser::parse_enum(bool is_typedef)
     if (is_typedef) {
         const tok_t& a = next();
         if (a.kind == tok_t::IDENT) {
-            if (name.empty())
+            if (!name)
                 name = a.text;
             else {
-                std::vector<std::string> sc = scope_names();
-                std::string q = join(sc, sc.size());
-                q = q.empty() ? std::string(a.text) : q + "::" + std::string(a.text);
+                dynarray<charstr> sc = scope_names();
+                charstr q = join(sc, sc.size());
+                append_qualified(q, a.text);
                 _idx.add_alias(alias_rec{q, std::move(sc), name});
             }
         }
@@ -1383,35 +1354,29 @@ void parser::parse_enum(bool is_typedef)
             push_back();
     }
 
-    if (name.empty() || in_local())
+    if (!name || in_local())
         return;
 
-    std::vector<std::string> nss = scope_names();
+    dynarray<charstr> nss = scope_names();
     split_qualified(name, nss);
 
-    e->name = to_token(nss.back());
+    e->name = *nss.last();
     nss.pop_back();
-    for (const std::string& s : nss)
-        *e->nss.add() = to_token(s);
 
-    std::string q = join(nss, nss.size());
-    if (!q.empty())
-        q += "::";
-    q += to_std_name(e->name);
-    e->nsname = to_token(q);
+    e->nsname = join(nss, nss.size());
+    append_qualified(e->nsname, e->name);
+    e->nss = std::move(nss);
 
-    e->underlying = to_token(underlying);
+    e->underlying = std::move(underlying);
     e->bscoped = scoped;
-    e->file = to_token(_file);
+    e->file = _file;
     e->line = line;
 
-    if (doc.size() > 7 && sv(doc).substr(0, 7) == "@brief ")
-        doc.erase(0, 7);
-    e->doc = to_token(doc);
+    if (doc.len() > 7 && doc.begins_with("@brief "_T))
+        doc.del(0, 7);
+    e->doc = std::move(doc);
 
-    std::string lname = q;
-    for (char& c : lname) c = (char)std::tolower((unsigned char)c);
-    bool flagname = lname.find("flag") != std::string::npos;
+    bool flagname = e->nsname.contains_icase("flag"_T) != 0;
 
     e->bflags = !neg && combos_ok
         && (nsingle >= 3 || (nsingle >= 2 && (used_shift || flagname)));
@@ -1423,171 +1388,164 @@ void parser::parse_enum(bool is_typedef)
 
 
 ////////////////////////////////////////////////////////////////////////////////
-std::optional<int64> enum_index::impl::lookup_constant(sv name, const EnumDesc* cur) const
+bool enum_index::impl::lookup_constant(const token& name, const EnumDesc* cur, int64& value) const
 {
-    std::vector<std::string> parts;
+    dynarray<charstr> parts;
     split_qualified(name, parts);
-    if (parts.empty())
-        return std::nullopt;
+    if (parts.size() == 0)
+        return false;
 
-    const std::string& vname = parts.back();
+    const charstr vname = std::move(*parts.last());
+    parts.pop_back();
 
-    auto find_value = [&](const EnumDesc& e) -> std::optional<int64> {
+    auto find_value = [&](const EnumDesc& e) {
         for (const EnumValue& v : e.values)
-            if (v.bvalid && token(v.name) == to_token(vname))
-                return v.value;
-        return std::nullopt;
+            if (v.bvalid && v.name == vname) {
+                value = v.value;
+                return true;
+            }
+        return false;
     };
 
-    if (parts.size() == 1) {
+    if (parts.size() == 0) {
         //current enum first
-        if (cur)
-            if (auto v = find_value(*cur))
-                return v;
+        if (cur && find_value(*cur))
+            return true;
 
         //unscoped enumerators of other enums
-        for (auto it = enums.rbegin(); it != enums.rend(); ++it)
-            if (!(*it)->bscoped)
-                if (auto v = find_value(**it))
-                    return v;
-        return std::nullopt;
+        for (uints i = enums.size(); i-- > 0;) {
+            const EnumDesc& e = *enums[i];
+            if (!e.bscoped && find_value(e))
+                return true;
+        }
+        return false;
     }
 
     //qualified: Enum::value or ns::value (unscoped)
-    std::string prefix = join(parts, parts.size() - 1);
-    auto matches = [&](const charstr& qn) {
-        sv q(qn.ptr(), qn.len());
-        return q == prefix || ends_with(q, "::" + prefix);
+    const charstr prefix = join(parts, parts.size());
+    charstr suffix = "::";
+    suffix << prefix;
+
+    auto matches = [&](const charstr& q) {
+        return q == prefix || q.ends_with(suffix);
     };
 
-    if (cur && (matches(cur->nsname) || token(cur->name) == to_token(prefix)))
-        if (auto v = find_value(*cur))
-            return v;
+    if (cur && (matches(cur->nsname) || cur->name == prefix) && find_value(*cur))
+        return true;
 
-    for (auto it = enums.rbegin(); it != enums.rend(); ++it) {
-        const EnumDesc& e = **it;
-        if (matches(e.nsname))
-            if (auto v = find_value(e))
-                return v;
+    for (uints i = enums.size(); i-- > 0;) {
+        const EnumDesc& e = *enums[i];
+        if (matches(e.nsname) && find_value(e))
+            return true;
 
         //unscoped enumerator qualified by the enclosing scope
-        if (!e.bscoped) {
-            std::vector<std::string> nss;
-            for (const charstr& s : e.nss)
-                nss.emplace_back(s.ptr(), s.len());
-            std::string sc = join(nss, nss.size());
-            if (sc == prefix || ends_with(sc, "::" + prefix))
-                if (auto v = find_value(e))
-                    return v;
-        }
+        if (!e.bscoped && matches(join(e.nss, e.nss.size())) && find_value(e))
+            return true;
     }
 
-    return std::nullopt;
+    return false;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-static std::string path_key(const fs::path& p)
+///Path in the form used for comparing
+static charstr path_key(const token& path)
 {
-    std::string s = p.string();
-    for (char& c : s) {
-        if (c == '/') c = '\\';
-        else c = (char)std::tolower((unsigned char)c);
-    }
+    charstr s = path;
+    s.replace('/', '\\');
+    s.tolower();
     return s;
 }
 
-static bool file_exists(const fs::path& p)
+///Resolve . and .. in the path, use backslashes
+static charstr normal_path(const token& path)
 {
-    std::error_code ec;
-    return fs::is_regular_file(p, ec);
+    charstr s = path;
+    if (!directory::compact_path(s, '\\'))
+        s = path;
+    return s;
+}
+
+/// @return parent directory without the trailing separator, empty if there's none
+static token parent_dir(const token& path)
+{
+    uint32 root = -1;
+    token dir;
+    directory::extract_path_component(path, root, directory::path_component_enum::last, &dir);
+    return dir;
+}
+
+///Find file relative to the directory
+/// @return false if it doesn't exist
+static bool find_file(const token& dir, const token& name, charstr& found)
+{
+    charstr path = directory::concatenate_path(dir, name);
+    if (!directory::is_valid_file(path))
+        return false;
+
+    found = normal_path(path);
+    return true;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-std::string enum_index::impl::find_include(const include_ref& inc, const fs::path& from_dir)
+charstr enum_index::impl::find_include(const include_ref& inc, const token& from_dir)
 {
-    fs::path ip(inc.name);
-    if (ip.is_absolute())
-        return file_exists(ip) ? ip.lexically_normal().string() : std::string();
+    charstr found;
 
-    if (!inc.angle) {
-        fs::path c = from_dir / ip;
-        if (file_exists(c))
-            return c.lexically_normal().string();
+    if (directory::is_absolute_path(inc.name)) {
+        if (directory::is_valid_file(inc.name))
+            found = normal_path(inc.name);
+        return found;
     }
 
-    auto it = include_cache.find(inc.name);
-    if (it != include_cache.end())
-        return it->second;
+    if (!inc.angle && find_file(from_dir, inc.name, found))
+        return found;
 
-    std::string found;
+    if (const charstr* cached = include_cache.find_value(inc.name))
+        return *cached;
 
-    for (const std::string& d : incdirs) {
-        fs::path c = fs::path(d) / ip;
-        if (file_exists(c)) {
-            found = c.lexically_normal().string();
+    for (const charstr& d : incdirs)
+        if (find_file(d, inc.name, found))
             break;
-        }
-    }
 
-    if (found.empty()) {
+    if (!found) {
         //quoted includes relative to the root files, then ancestor directories of root files
-        for (const std::string& r : roots) {
-            fs::path dir = fs::path(r).parent_path();
-            while (!dir.empty()) {
-                fs::path c = dir / ip;
-                if (file_exists(c)) {
-                    found = c.lexically_normal().string();
-                    break;
-                }
-                fs::path up = dir.parent_path();
-                if (up == dir)
-                    break;
-                dir = up;
-            }
-            if (!found.empty())
+        for (const charstr& r : roots) {
+            token dir = parent_dir(r);
+            while (dir && !find_file(dir, inc.name, found))
+                dir = parent_dir(dir);
+            if (found)
                 break;
         }
     }
 
-    include_cache.emplace(inc.name, found);
+    include_cache.insert_key_value(inc.name, found);
     return found;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-void enum_index::impl::scan_file(const std::string& path, int depth)
+void enum_index::impl::scan_file(const token& path, int depth)
 {
     if (depth > 64)
         return;
 
-    fs::path fp = fs::absolute(fs::path(path)).lexically_normal();
-    if (!visited.insert(path_key(fp)).second)
+    const charstr file = normal_path(directory::concatenate_path(directory::get_cwd(), path));
+    if (!visited.insert(path_key(file)).second)
         return;
 
-    FILE* f = 0;
-    if (_wfopen_s(&f, fp.wstring().c_str(), L"rb") != 0 || !f)
+    charstr text;
+    if (!text.append_from_file(file))
         return;
-
-    std::string text;
-    std::fseek(f, 0, SEEK_END);
-    long size = std::ftell(f);
-    std::fseek(f, 0, SEEK_SET);
-    if (size > 0) {
-        text.resize(size);
-        text.resize(std::fread(text.data(), 1, size, f));
-    }
-    std::fclose(f);
 
     ++nfiles;
 
-    std::string file = fp.string();
-    scanner sc(text.data(), text.data() + text.size());
+    scanner sc(text.ptr(), text.ptre());
     parser ps(sc, *this, file);
     ps.run();
 
-    fs::path dir = fp.parent_path();
+    const token dir = parent_dir(file);
     for (const include_ref& inc : sc.includes) {
-        std::string ipath = find_include(inc, dir);
-        if (!ipath.empty())
+        charstr ipath = find_include(inc, dir);
+        if (ipath)
             scan_file(ipath, depth + 1);
     }
 }
@@ -1596,7 +1554,7 @@ void enum_index::impl::scan_file(const std::string& path, int depth)
 void enum_index::impl::scan_all()
 {
     scanned = true;
-    for (size_t i = 0; i < roots.size(); ++i)
+    for (uints i = 0; i < roots.size(); ++i)
         scan_file(roots[i], 0);
 
     //enums streamed as strings by their metastream operators
@@ -1606,15 +1564,14 @@ void enum_index::impl::scan_all()
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-const EnumDesc* enum_index::impl::find_qualified(const std::string& q, int depth)
+const EnumDesc* enum_index::impl::find_qualified(const charstr& q, int depth)
 {
-    auto it = by_qname.find(q);
-    if (it != by_qname.end())
-        return enums[it->second].get();
+    if (const uints* ie = by_qname.find_value(q))
+        return enums[*ie].ptr();
 
-    auto ia = alias_by_qname.find(q);
-    if (ia != alias_by_qname.end() && depth < 8) {
-        const alias_rec& a = aliases[ia->second];
+    const uints* ia = alias_by_qname.find_value(q);
+    if (ia && depth < 8) {
+        const alias_rec& a = aliases[*ia];
         return resolve(a.target, a.scope, 0, depth + 1);
     }
 
@@ -1622,39 +1579,39 @@ const EnumDesc* enum_index::impl::find_qualified(const std::string& q, int depth
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-const EnumDesc* enum_index::impl::resolve(sv type, const std::vector<std::string>& scope, bool* ambiguous, int depth)
+const EnumDesc* enum_index::impl::resolve(const token& type, const dynarray<charstr>& scope, bool* ambiguous, int depth)
 {
-    std::string t;
+    charstr t;
     for (char c : type)
-        if (!std::isspace((unsigned char)c))
+        if (!::isspace((unsigned char)c))
             t += c;
-    if (t.empty())
+    if (!t)
         return 0;
 
-    if (t.size() > 2 && t[0] == ':' && t[1] == ':')
-        return find_qualified(t.substr(2), depth);
+    if (t.len() > 2 && t.begins_with("::"_T))
+        return find_qualified(token(t).shifted_start(2), depth);
 
     //from the innermost scope outwards
-    for (size_t n = scope.size() + 1; n-- > 0;) {
-        std::string p = join(scope, n);
-        std::string q = p.empty() ? t : p + "::" + t;
+    for (uints n = scope.size() + 1; n-- > 0;) {
+        charstr q = join(scope, n);
+        append_qualified(q, t);
         if (const EnumDesc* e = find_qualified(q, depth))
             return e;
     }
 
     //unique suffix match (covers using-directives and types from unrelated scopes)
     const EnumDesc* found = 0;
-    std::string suffix = "::" + t;
-    for (const auto& e : enums) {
-        sv q(e->nsname.ptr(), e->nsname.len());
-        if (q == t || ends_with(q, suffix)) {
-            if (found && !(found->nsname == e->nsname)) {
+    charstr suffix = "::";
+    suffix << t;
+    for (const local<EnumDesc>& e : enums) {
+        if (e->nsname == t || e->nsname.ends_with(suffix)) {
+            if (found && found->nsname != e->nsname) {
                 if (ambiguous)
                     *ambiguous = true;
                 return 0;
             }
             if (!found)
-                found = e.get();
+                found = e.ptr();
         }
     }
 
@@ -1677,19 +1634,18 @@ void enum_index::add_include_dirs(token dirs)
         if (!d)
             continue;
 
-        std::string s(d.ptr(), d.len());
         bool dup = false;
-        for (const std::string& x : _p->incdirs)
-            if (path_key(fs::path(x)) == path_key(fs::path(s)))
+        for (const charstr& x : _p->incdirs)
+            if (path_key(x) == path_key(d))
                 dup = true;
         if (!dup)
-            _p->incdirs.push_back(std::move(s));
+            *_p->incdirs.add() = d;
     }
 }
 
 void enum_index::add_root(token path)
 {
-    _p->roots.emplace_back(path.ptr(), path.len());
+    *_p->roots.add() = path;
 }
 
 const EnumDesc* enum_index::resolve(token type, const dynarray<charstr>& scope, bool* ambiguous)
@@ -1697,11 +1653,11 @@ const EnumDesc* enum_index::resolve(token type, const dynarray<charstr>& scope, 
     if (!_p->scanned)
         _p->scan_all();
 
-    std::vector<std::string> sc;
+    dynarray<charstr> sc;
     for (const charstr& s : scope)
-        split_qualified(sv(s.ptr(), s.len()), sc);
+        split_qualified(s, sc);
 
-    return _p->resolve(sv(type.ptr(), type.len()), sc, ambiguous, 0);
+    return _p->resolve(type, sc, ambiguous, 0);
 }
 
 uint enum_index::files_scanned() const { return _p->nfiles; }
